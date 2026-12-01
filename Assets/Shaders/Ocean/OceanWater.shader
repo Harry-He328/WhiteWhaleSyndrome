@@ -5,6 +5,7 @@ Shader "WhiteWhale/Ocean Water"
         _BaseColor("Deep Ocean", Color) = (0.018, 0.13, 0.21, 1)
         _CrestColor("Lit Waves", Color) = (0.055, 0.38, 0.43, 1)
         _FoamColor("Crest Foam", Color) = (0.65, 0.84, 0.8, 1)
+        _DynamicFoamColor("Dynamic Foam Tint and Opacity", Color) = (0.80, 0.94, 0.92, 0.72)
         _Smoothness("Smoothness", Range(0,1)) = 0.82
         _SpecColor("Specular", Color) = (0.45,0.58,0.62,1)
         _CrestHeight("Wave Color Height", Float) = 0.6
@@ -19,13 +20,12 @@ Shader "WhiteWhale/Ocean Water"
         _PixelLightColor("Pixel Water Light", Color) = (0.019, 0.255, 0.28, 1)
         _PixelRippleColor("Pixel Ripple Color", Color) = (0.055, 0.40, 0.43, 1)
         _PixelRippleStrength("Pixel Ripple Strength", Range(0,1)) = 0.45
-        _PixelCellSize("Pixel Cell Size", Range(0.025,0.35)) = 0.11
+        _PixelCellSize("Fine Ripple Fade Scale", Range(0.025,0.35)) = 0.11
         _PixelSkyReflection("Sky Reflection", Range(0,1)) = 0.8
         _PixelSkyHorizon("Sky Reflection Horizon", Color) = (0.36, 0.52, 0.58, 1)
         _PixelSkyZenith("Sky Reflection Zenith", Color) = (0.09, 0.23, 0.36, 1)
         _PixelSunGlint("Sun Reflection", Range(0,2)) = 0.9
-        _SunsetGlintStrength("Sunset Glint Strength", Range(0,2)) = 0
-        _SunsetGlintColor("Sunset Glint Color", Color) = (1.0, 0.58, 0.19, 1)
+        _BroadGlintWeight("Broad Highlight Weight", Range(0,1)) = 0.12
         _ShipReflectionStrength("Ship Reflection Strength", Range(0,1)) = 0
         _PixelReflectionRipple("Reflection Ripple", Range(0,0.15)) = 0.045
         _WaterTransmission("Underwater Visibility", Range(0,1)) = 0
@@ -33,9 +33,6 @@ Shader "WhiteWhale/Ocean Water"
         _WaterTransmissionTint("Underwater Tint", Color) = (0.45, 0.84, 0.92, 1)
         _PixelFill("Water Fill", Range(0,0.5)) = 0.16
         _PixelWaveLightContrast("Wave Light Contrast", Range(0,1)) = 0
-        _ContactFoamColor("Hull Foam Color", Color) = (0.52, 0.71, 0.70, 1)
-        _ContactFoamWidth("Hull Foam Width", Range(0.06,0.6)) = 0.30
-        _ContactFoamStrength("Hull Foam Strength", Range(0,1)) = 0.8
         [HideInInspector] _Cutoff("Cutoff", Float) = 0
     }
     SubShader
@@ -57,6 +54,8 @@ Shader "WhiteWhale/Ocean Water"
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            // 让水面遵守灯光的渲染层：房间灯不照海，只有海的主光和月光照海。
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
@@ -65,30 +64,30 @@ Shader "WhiteWhale/Ocean Water"
             #include "Assets/Shaders/Ocean/OceanGpuWaves.hlsl"
             CBUFFER_START(UnityPerMaterial)
             half4 _BaseColor, _CrestColor, _FoamColor, _SpecColor;
+            half4 _DynamicFoamColor;
             float _Smoothness, _CrestHeight, _FoamAmount, _RippleStrength, _TableClip, _UseBaseMap;
             float4 _BaseMap_ST;
             half4 _PixelDeepColor, _PixelLightColor, _PixelRippleColor;
             float _ProceduralWater, _PixelRippleStrength, _PixelCellSize;
             half4 _PixelSkyHorizon, _PixelSkyZenith;
             float _PixelSkyReflection, _PixelSunGlint, _PixelReflectionRipple, _PixelFill;
+            float _BroadGlintWeight;
             half4 _WaterTransmissionTint;
             float _WaterTransmission, _WaterTransmissionDepth;
-            half4 _SunsetGlintColor;
-            float _SunsetGlintStrength;
             float _ShipReflectionStrength;
             float _PixelWaveLightContrast;
-            half4 _ContactFoamColor;
-            float _ContactFoamWidth, _ContactFoamStrength;
             CBUFFER_END
-            float _OceanFoamSourceCount;
-            float4 _OceanFoamHulls[8];    // local XZ center, half width, half length
-            float4 _OceanFoamHullAxes[8]; // forward XZ, waterline height, signed strength
+
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
             TEXTURE2D(_OceanShipReflectionTexture);
             SAMPLER(sampler_OceanShipReflectionTexture);
             float4x4 _OceanShipReflectionVP;
             float _OceanShipReflectionReady;
+            TEXTURE2D(_OceanFoamTexture);
+            SAMPLER(sampler_OceanFoamTexture);
+            float4 _OceanFoamUV;
+            float _OceanFoamReady;
             struct Attributes { float4 positionOS:POSITION; float2 uv:TEXCOORD0; };
             struct Varyings
             {
@@ -105,7 +104,7 @@ Shader "WhiteWhale/Ocean Water"
             {
                 Varyings o;
                 float3 tangentX, tangentZ;
-                float3 displacement = OceanDisplace(input.positionOS.xz + _OceanPatchOffset.xy, tangentX, tangentZ);
+                float3 displacement = OceanDisplace(input.positionOS.xz + _OceanPatchOffset.xy, true, tangentX, tangentZ);
                 float3 positionOS = input.positionOS.xyz + displacement;
                 float3 normalOS = normalize(cross(tangentZ, tangentX));
                 VertexPositionInputs p = GetVertexPositionInputs(positionOS);
@@ -145,26 +144,26 @@ Shader "WhiteWhale/Ocean Water"
                 float upper = lerp(WaterHash(cell + float2(0, 1)), WaterHash(cell + 1.0), blend.x);
                 return lerp(lower, upper, blend.y);
             }
-            half3 PixelWaterAlbedo(float2 restXZ, float waveHeight, float time, float pixelFootprint,
-                float sunsetBand)
+            half3 PixelWaterAlbedo(float2 restXZ, float waveHeight, float time, float pixelFootprint)
             {
-                // Smooth color and stepped ripples share the same undeformed ocean coordinates.
+                // Use continuous ocean coordinates for both body color and fine ripples.
                 float broad = WaterNoise(restXZ * 0.23 + float2(-0.09, 0.035) * time);
                 float patches = WaterNoise(restXZ * 0.58 + float2(17.2, -8.9) + float2(0.04, 0.08) * time);
                 float tint = smoothstep(0.20, 0.78, lerp(broad, patches, 0.32) + waveHeight * 0.08);
                 half3 water = lerp(_PixelDeepColor.rgb, _PixelLightColor.rgb, tint);
 
-                float cellSize = max(0.025, _PixelCellSize);
-                float2 pixelXZ = (floor(restXZ / cellSize) + 0.5) * cellSize;
-                float2 alongAcross = float2(dot(pixelXZ, float2(0.985, 0.174)),
-                                           dot(pixelXZ, float2(-0.174, 0.985)));
+                float fadeScale = max(0.025, _PixelCellSize);
+                float distanceFade = 1.0 - smoothstep(0.65, 2.1, pixelFootprint / fadeScale);
+                [branch]
+                if (distanceFade <= 0.0 || _PixelRippleStrength == 0.0)
+                    return water;
+
+                float2 alongAcross = float2(dot(restXZ, float2(0.985, 0.174)),
+                                           dot(restXZ, float2(-0.174, 0.985)));
                 float2 rippleUV = alongAcross * float2(1.0, 4.2) + float2(31.9, 12.4);
                 rippleUV += float2(-0.33, 0.12) * time;
                 float ribbon = smoothstep(0.88, 0.97, WaterNoise(rippleUV));
-                float distanceFade = 1.0 - smoothstep(0.65, 2.1, pixelFootprint / cellSize);
                 half coverage = ribbon * distanceFade * _PixelRippleStrength * lerp(0.55, 1.0, tint);
-                // Give the sun's reflection priority while keeping short blue ripples in darker water.
-                coverage *= 1.0 - 0.94 * smoothstep(0.10, 0.68, sunsetBand);
                 return lerp(water, _PixelRippleColor.rgb, coverage);
             }
             struct WaterReflection
@@ -174,8 +173,6 @@ Shader "WhiteWhale/Ocean Water"
                 float grazing;
                 float alignment;
                 float directLight;
-                float lowSun;
-                float sunsetBand;
             };
             WaterReflection EvaluateWaterReflection(half3 normalWS, half3 viewWS, float2 restXZ,
                 float time, float pixelFootprint, Light sun)
@@ -200,13 +197,9 @@ Shader "WhiteWhale/Ocean Water"
                 result.alignment = saturate(dot(reflected, sun.direction));
                 result.directLight = saturate(dot(normal, sun.direction) * 4.0) *
                     sun.distanceAttenuation * sun.shadowAttenuation;
-                result.lowSun = smoothstep(0.005, 0.07, sun.direction.y) *
-                    (1.0 - smoothstep(0.38, 0.68, sun.direction.y));
-                result.sunsetBand = smoothstep(0.86, 0.995, result.alignment) * result.directLight * result.lowSun;
                 return result;
             }
-            half3 PixelWaterReflection(half3 bodyColor, float3 positionWS, float2 restXZ,
-                float time, float pixelFootprint, Light sun, WaterReflection reflection)
+            half3 PixelWaterReflection(half3 bodyColor, float3 positionWS, Light sun, WaterReflection reflection)
             {
                 half3 sky = lerp(_PixelSkyHorizon.rgb, _PixelSkyZenith.rgb, reflection.skyElevation);
                 float grazing = reflection.grazing;
@@ -228,24 +221,8 @@ Shader "WhiteWhale/Ocean Water"
 
                 // The specular lobe tracks the actual main light, including scene shadows.
                 float alignment = reflection.alignment;
-                float glint = 0.28 * pow(alignment, 24.0) + 0.72 * pow(alignment, 110.0);
-                float sunset = reflection.lowSun * saturate(_SunsetGlintStrength);
-                half3 highlight = sun.color * (glint * reflection.directLight * _PixelSunGlint * (1.0 - 0.65 * sunset));
-                [branch]
-                if (_SunsetGlintStrength > 0.0 && reflection.sunsetBand > 0.001)
-                {
-                    // Keep glitter inside the light's reflection lobe and stretch the fragments across it.
-                    float2 sunXZ = sun.direction.xz * rsqrt(max(dot(sun.direction.xz, sun.direction.xz), 0.001));
-                    float2 across = float2(sunXZ.y, -sunXZ.x);
-                    float2 sparkleUV = float2(dot(restXZ, across) * 1.55, dot(restXZ, sunXZ) * 4.45);
-                    float flicker = WaterNoise(sparkleUV + float2(0.88, -1.24) * time);
-                    float fragments = smoothstep(0.84, 0.95, flicker);
-                    float pinpoints = smoothstep(0.93, 0.99, flicker);
-                    float sparkleFade = 1.0 - smoothstep(0.13, 0.48, pixelFootprint);
-                    float core = smoothstep(0.86, 0.995, alignment);
-                    float glitter = reflection.sunsetBand * (0.37 * fragments + 1.15 * pinpoints * core) * sparkleFade;
-                    highlight += _SunsetGlintColor.rgb * sun.color * (glitter * _SunsetGlintStrength);
-                }
+                float glint = _BroadGlintWeight * pow(alignment, 24.0) + 0.72 * pow(alignment, 110.0);
+                half3 highlight = sun.color * (glint * reflection.directLight * _PixelSunGlint);
                 return color + highlight;
             }
             half3 CompositeUnderwater(half3 waterColor, float3 waterPositionWS, float2 screenUV)
@@ -267,51 +244,18 @@ Shader "WhiteWhale/Ocean Water"
                 half3 submerged = SampleSceneColor(screenUV) * _WaterTransmissionTint.rgb;
                 return lerp(waterColor, submerged, visibility);
             }
-            half HullContactFoam(float3 positionOS, float time, float4 hull, float4 axes)
+            half DynamicOceanFoam(float2 restXZ, float2 surfaceXZ)
             {
-                float2 delta = positionOS.xz - hull.xy;
-                float2 forward = axes.xy;
-                float2 across = float2(forward.y, -forward.x);
-                float2 hullXZ = float2(dot(delta, across), dot(delta, forward));
-                float2 halfSize = max(hull.zw, 0.05);
-                float waterlineDelta = positionOS.y - axes.z;
-                if (any(abs(hullXZ) > halfSize + _ContactFoamWidth * 1.6) ||
-                    waterlineDelta < -0.26 || waterlineDelta > 0.75)
-                    return 0.0h;
-
-                float edgeDistance;
-                if (axes.w < 0.0)
-                {
-                    float corner = min(halfSize.x, halfSize.y) * 0.25;
-                    float2 q = abs(hullXZ) - halfSize + corner;
-                    edgeDistance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
-                }
-                else
-                {
-                    float2 scaled = hullXZ / halfSize;
-                    float radius = length(scaled);
-                    if (radius < 0.72) return 0.0h;
-                    edgeDistance = radius * (radius - 1.0) / max(length(scaled / halfSize), 0.001);
-                }
-                if (edgeDistance < -0.26 || edgeDistance > _ContactFoamWidth * 1.45)
-                    return 0.0h;
-
-                float breakup = WaterNoise(hullXZ * 7.0 + float2(-0.7, 1.15) * time);
-                float outerEdge = _ContactFoamWidth * lerp(0.52, 1.28, breakup);
-                float band = smoothstep(-0.26, -0.04, edgeDistance) *
-                    (1.0 - smoothstep(outerEdge * 0.42, outerEdge, edgeDistance));
-                float patches = smoothstep(0.24, 0.60, breakup);
-                float immersion = smoothstep(-0.26, -0.06, waterlineDelta);
-                return band * patches * immersion * abs(axes.w);
-            }
-            half OceanContactFoam(float3 positionOS, float time)
-            {
-                if (_ContactFoamStrength <= 0.0) return 0.0h;
-                half coverage = 0.0h;
-                [loop]
-                for (int i = 0; i < (int)_OceanFoamSourceCount; i++)
-                    coverage = max(coverage, HullContactFoam(positionOS, time, _OceanFoamHulls[i], _OceanFoamHullAxes[i]));
-                return coverage * _ContactFoamStrength;
+                float2 crestUV = (restXZ - _OceanFoamUV.xy) * _OceanFoamUV.zw;
+                float2 contactUV = (surfaceXZ - _OceanFoamUV.xy) * _OceanFoamUV.zw;
+                // The two channels share a field. Crests follow the displaced mesh and object marks stay in water space.
+                half crest = SAMPLE_TEXTURE2D(_OceanFoamTexture, sampler_OceanFoamTexture, crestUV).r;
+                half contact = SAMPLE_TEXTURE2D(_OceanFoamTexture, sampler_OceanFoamTexture, contactUV).g;
+                crest *= all(crestUV >= 0.0) && all(crestUV <= 1.0);
+                contact *= all(contactUV >= 0.0) && all(contactUV <= 1.0);
+                half crestOpacity = (1.0h - exp2(-1.45h * crest)) * 0.43h;
+                half contactOpacity = (1.0h - exp2(-2.2h * contact)) * 0.58h;
+                return max(crestOpacity, contactOpacity) * saturate(_DynamicFoamColor.a);
             }
             half4 Frag(Varyings i):SV_Target
             {
@@ -330,8 +274,7 @@ Shader "WhiteWhale/Ocean Water"
                 {
                     sun = GetMainLight(shadowCoord);
                     reflection = EvaluateWaterReflection(n, view, i.restXZ, _Time.y, pixelFootprint, sun);
-                    albedo = PixelWaterAlbedo(i.restXZ, i.positionOS.y, _Time.y, pixelFootprint,
-                        reflection.sunsetBand * saturate(_SunsetGlintStrength));
+                    albedo = PixelWaterAlbedo(i.restXZ, i.positionOS.y, _Time.y, pixelFootprint);
                 }
                 else if (_UseBaseMap > 0.5)
                     albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
@@ -383,15 +326,18 @@ Shader "WhiteWhale/Ocean Water"
                     [branch]
                     if (_WaterTransmission > 0.0)
                         bodyColor = CompositeUnderwater(bodyColor, i.positionWS, data.normalizedScreenSpaceUV);
-                    color.rgb = PixelWaterReflection(bodyColor, i.positionWS, i.restXZ, _Time.y,
-                        pixelFootprint, sun, reflection);
+                    color.rgb = PixelWaterReflection(bodyColor, i.positionWS, sun, reflection);
                 }
-                half contactFoam = OceanContactFoam(i.positionOS, _Time.y);
-                if (contactFoam > 0.0h)
+                [branch]
+                if (_OceanFoamReady > 0.5)
                 {
-                    if (_ProceduralWater <= 0.5) sun = GetMainLight(shadowCoord);
-                    half foamLight = lerp(0.78h, 1.0h, sun.shadowAttenuation * saturate(dot(n, sun.direction)));
-                    color.rgb = lerp(color.rgb, _ContactFoamColor.rgb * foamLight, contactFoam);
+                    half dynamicFoam = DynamicOceanFoam(i.restXZ, i.positionOS.xz + _OceanPatchOffset.xy);
+                    if (dynamicFoam > 0.0h)
+                    {
+                        if (_ProceduralWater <= 0.5) sun = GetMainLight(shadowCoord);
+                        half foamLight = lerp(0.62h, 1.0h, sun.shadowAttenuation);
+                        color.rgb = lerp(color.rgb, _DynamicFoamColor.rgb * foamLight, dynamicFoam);
+                    }
                 }
                 color.rgb = MixFog(color.rgb, i.fog);
                 return color;
@@ -424,7 +370,7 @@ Shader "WhiteWhale/Ocean Water"
                 NormalVaryings output;
                 float3 tangentX, tangentZ;
                 float3 positionOS = restPositionOS +
-                    OceanDisplace(restPositionOS.xz + _OceanPatchOffset.xy, tangentX, tangentZ);
+                    OceanDisplace(restPositionOS.xz + _OceanPatchOffset.xy, true, tangentX, tangentZ);
                 output.positionWS = TransformObjectToWorld(positionOS);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.normalWS = TransformObjectToWorldNormal(cross(tangentZ, tangentX));
@@ -464,9 +410,9 @@ Shader "WhiteWhale/Ocean Water"
                 DepthVaryings output;
                 float3 tangentX, tangentZ;
                 float3 positionOS = input.positionOS.xyz +
-                    OceanDisplace(input.positionOS.xz + _OceanPatchOffset.xy, tangentX, tangentZ);
-                output.positionCS = TransformObjectToHClip(positionOS);
+                    OceanDisplace(input.positionOS.xz + _OceanPatchOffset.xy, false, tangentX, tangentZ);
                 output.positionWS = TransformObjectToWorld(positionOS);
+                output.positionCS = TransformWorldToHClip(output.positionWS);
                 return output;
             }
             half4 DepthFrag(DepthVaryings input):SV_Target

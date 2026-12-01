@@ -239,6 +239,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ItemHighlight
   spriteOutlineMaterial: {fileID: 2100000, guid: 089bfe7396859a844b39bcb7c08dafcc, type: 2}
   meshOutlineMaterial: {fileID: 2100000, guid: 0ebaf455e8705944d9ae88971d5b48b8, type: 2}
+  meshOutlinePrefab: {fileID: 0}
 --- !u!135 &7845492580295670947
 SphereCollider:
   m_ObjectHideFlags: 0

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "graph": {
+    "version": 1,
+    "id": "monkey-island-encounter",
+    "title": "猴子岛 · 初次相遇（遭遇版）",
+    "kind": "event",
+    "entry": "start",
+    "nodes": [
+      { "id": "start", "type": "start", "x": 40, "y": 80, "remarks": "", "parameters": { "conditionKind": "distance" }, "published": [] },
+      { "id": "appear", "type": "encounter_appear", "x": 340, "y": 80,
+        "remarks": "遭遇预制体待在 Unity 里做好后选上：\n· 根节点：猴子岛模型 + 遭遇组件（理会范围 40 米、离开距离 150 米，水线点对齐海面）\n· 「靠近区域」：船触发区，半径约 20 米\n· 「岸边的猴子」：可登船生物，房间位置填房间里的猴子落点\n· 另两只猴子：普通模型，不需要积木",
+        "parameters": { "conditionKind": "distance", "prefabGuid": "", "aheadDistance": 50 }, "published": [] },
+      { "id": "approach", "type": "wait_piece", "x": 640, "y": 80, "remarks": "船靠近岛",
+        "parameters": { "conditionKind": "distance", "piece": "靠近区域", "pieceAction": "船驶入" }, "published": [] },
+      { "id": "look", "type": "wait_confirmation", "authoringType": "say", "x": 940, "y": 80, "remarks": "",
+        "parameters": { "conditionKind": "distance", "speaker": "", "note": "岛上的三只猴子正望着这边。" }, "published": [] },
+      { "id": "board", "type": "piece_command", "x": 1240, "y": 80, "remarks": "岸边的猴子跳上船，之后作为房间里的生物继续存在",
+        "parameters": { "conditionKind": "distance", "piece": "岸边的猴子", "pieceAction": "进入房间" }, "published": [] },
+      { "id": "battle", "type": "run_action", "x": 1540, "y": 80, "remarks": "进行猴子岛海战",
+        "parameters": { "conditionKind": "distance", "actionGuid": "edda45e9c5f543b4a97c418df7fd8886" }, "published": [] },
+      { "id": "won", "type": "end", "x": 1840, "y": 0, "remarks": "事件完成",
+        "parameters": { "conditionKind": "distance", "success": true }, "published": [] },
+      { "id": "lost", "type": "end", "x": 1840, "y": 200, "remarks": "事件失败",
+        "parameters": { "conditionKind": "distance", "success": false }, "published": [] }
+    ],
+    "edges": [
+      { "from": "start", "port": "next", "to": "appear" },
+      { "from": "appear", "port": "next", "to": "approach" },
+      { "from": "approach", "port": "next", "to": "look" },
+      { "from": "look", "port": "next", "to": "board" },
+      { "from": "board", "port": "next", "to": "battle" },
+      { "from": "battle", "port": "success", "to": "won" },
+      { "from": "battle", "port": "failure", "to": "lost" }
+    ],
+    "prefabInputs": [],
+    "panX": 40,
+    "panY": 120,
+    "zoom": 0.8
+  }
+}

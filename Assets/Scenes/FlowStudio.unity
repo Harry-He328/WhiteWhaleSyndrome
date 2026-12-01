@@ -150,7 +150,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WhiteWhale.FlowStudio.FlowStudioUI
   styleSheet: {fileID: 7433441132597879392, guid: 1373cab6d8eac51488b9d3f3f3ecd47e, type: 3}
-  initialFile:
+  initialFile: 
   bindingScenes:
   - {fileID: 102900000, guid: 99c9720ab356a0642a771bea13969a05, type: 3}
   - {fileID: 102900000, guid: 16019e01424748a44ae5fc6215f2ed8a, type: 3}
@@ -447,6 +447,120 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!1001 &1911100258181745353
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 7560759658346751255, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_Name
+      value: Fish
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 6
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 20
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8490247423451919805, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: b0fc4d2d9fd2ef5498d4148418698af4, type: 3}
+--- !u!1001 &8741340050306490490
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2588532838254870979, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_Name
+      value: WhiteWhale
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 20
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6558310112852282726, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 9134059d6b3702c49af2ac5b93cce8a9, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -454,3 +568,5 @@ SceneRoots:
   - {fileID: 1957833141}
   - {fileID: 1294343174}
   - {fileID: 729893598}
+  - {fileID: 8741340050306490490}
+  - {fileID: 1911100258181745353}

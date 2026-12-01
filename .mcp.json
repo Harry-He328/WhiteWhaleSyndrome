@@ -3,6 +3,14 @@
     "unityMCP": {
       "type": "http",
       "url": "http://localhost:8080/mcp"
+    },
+    "blender": {
+      "type": "stdio",
+      "command": "C:\\Users\\HarryHe\\.local\\bin\\uvx.exe",
+      "args": ["mcp-for-blender"],
+      "env": {
+        "DISABLE_TELEMETRY": "true"
+      }
     }
   }
 }

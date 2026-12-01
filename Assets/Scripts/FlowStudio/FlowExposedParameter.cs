@@ -38,12 +38,25 @@ namespace WhiteWhale.FlowStudio
             ["wait_near"] = new[] { Param(nameof(NodeParameters.radius), "距离上限（米）") },
             ["delay"] = new[] { Param(nameof(NodeParameters.seconds), "时长（秒）") },
             ["wait_confirmation"] = new[] { Param(nameof(NodeParameters.note), "提示内容") },
-            ["set_flag"] = new[] { Param(nameof(NodeParameters.value), "结果") }
+            ["set_flag"] = new[] { Param(nameof(NodeParameters.value), "结果") },
+            ["wait_region"] = new[] { Param(nameof(NodeParameters.radius), "范围半径（米）") },
+            ["choice"] = new[] { Param(nameof(NodeParameters.note), "问题"), Param(nameof(NodeParameters.firstChoice), "选项一"),
+                Param(nameof(NodeParameters.secondChoice), "选项二") },
+            ["run_action"] = new[] { Param(nameof(NodeParameters.actionGuid), "玩法") },
+            ["feedback"] = new[] { Param(nameof(NodeParameters.note), "反馈内容"), Param(nameof(NodeParameters.seconds), "显示时长") }
         };
 
         public static IEnumerable<FlowExposedParameter> Publishable(StudioNode node)
         {
-            if (node?.type == null || node.parameters == null || !fields.TryGetValue(node.type, out var available)) yield break;
+            if (node?.parameters == null) yield break;
+            if (node.type == "set_flag" && NodeCatalog.Authoring(node.authoringType) != null) yield break;
+            if (node.type == "branch" || node.type == "wait_condition")
+            {
+                if (node.parameters.conditionKind == "distance") yield return Param(nameof(NodeParameters.radius), "距离上限（米）");
+                if (node.parameters.conditionKind == "label") yield return Param(nameof(NodeParameters.requiredLabel), "所需标签");
+                yield break;
+            }
+            if (!fields.TryGetValue(node.type, out var available)) yield break;
             foreach (var field in available)
             {
                 if (field.IsPrefab && !string.IsNullOrEmpty(node.parameters.prefabInput)) continue;

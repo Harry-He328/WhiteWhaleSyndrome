@@ -13,6 +13,7 @@ namespace WhiteWhale.Combat
         public bool AcceptsDamage { get; set; }
         public event Action Changed;
         public event Action Died;
+        public static event Action<Health> Damaged;
 
         private void Awake() => ResetHealth(maximum);
 
@@ -28,6 +29,7 @@ namespace WhiteWhale.Combat
         {
             if (!AcceptsDamage || IsDead || amount <= 0f || float.IsNaN(amount) || float.IsInfinity(amount)) return;
             Current = Mathf.Max(0f, Current - amount);
+            Damaged?.Invoke(this);
             Changed?.Invoke();
             if (IsDead) { AcceptsDamage = false; Died?.Invoke(); }
         }

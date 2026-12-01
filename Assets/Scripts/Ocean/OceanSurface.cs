@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -10,7 +9,6 @@ public sealed class OceanSurface : MonoBehaviour
 {
     private const int BaseWaveCount = 5;
     private const int MaxWaveCount = 32;
-    private const int MaxContactFoamSources = 8; // Matches the arrays in OceanWater.shader.
     private static readonly ProfilerMarker SurfaceUpdateMarker = new ProfilerMarker("OceanSurface.UpdateSurface");
 
     [SerializeField] private Vector2 size = new Vector2(40f, 40f);
@@ -27,11 +25,12 @@ public sealed class OceanSurface : MonoBehaviour
     private float groupContrast = 0.65f;
     [SerializeField, Min(2f), Tooltip("Distance between wave groups, measured in main wavelengths.")]
     private float groupSpacing = 3.1f;
+    [SerializeField, Tooltip("Moves the water mesh with the target. Turn off to keep the mesh at its current position.")]
+    private bool followTargetPosition = true;
     [SerializeField] private Transform followTarget;
     [SerializeField] private OceanWind wind;
-    private readonly List<OceanContactFoamSource> contactFoamSources = new List<OceanContactFoamSource>();
-    private readonly Vector4[] foamHulls = new Vector4[MaxContactFoamSources];
-    private readonly Vector4[] foamAxes = new Vector4[MaxContactFoamSources];
+    [SerializeField] private ComputeShader foamCompute;
+    [SerializeField, Range(0f, 2f)] private float crestFoamGain = 1.15f;
     private readonly Vector2[] waveDirections = new Vector2[MaxWaveCount];
     private readonly float[] waveNumbers = new float[MaxWaveCount];
     private readonly Vector2[] waveVectors = new Vector2[MaxWaveCount];
@@ -53,9 +52,21 @@ public sealed class OceanSurface : MonoBehaviour
     private Mesh mesh;
     private MeshRenderer surfaceRenderer;
     private MaterialPropertyBlock waveProperties;
+    private OceanFoamField foam;
+    private OceanFarSurface farSurface;
     private Vector2 builtSize;
     private float builtCell;
     public Vector2 Size => size;
+    public bool IsFarSurface(Transform candidate) => farSurface != null && candidate == farSurface.Transform;
+
+    public void SetFarSurfaceVisible(bool visible)
+    {
+        if (visible && farSurface == null && surfaceRenderer != null && mesh != null)
+            farSurface = new OceanFarSurface(transform, surfaceRenderer.sharedMaterial);
+        if (farSurface == null) return;
+        farSurface.SetVisible(visible);
+        if (farSurface.Visible) UpdateFarSurface();
+    }
     private float Clock => Application.isPlaying ? Time.time : Time.realtimeSinceStartup;
 
     private void OnEnable()
@@ -70,7 +81,7 @@ public sealed class OceanSurface : MonoBehaviour
 
     private void Update()
     {
-        if (followTarget != null)
+        if (followTargetPosition && followTarget != null)
         {
             Vector3 target = transform.parent != null
                 ? transform.parent.InverseTransformPoint(followTarget.position) : followTarget.position;
@@ -205,62 +216,41 @@ public sealed class OceanSurface : MonoBehaviour
         surfaceRenderer.GetPropertyBlock(waveProperties);
         waveProperties.SetVector("_OceanPatchOffset", new Vector4(patchOffset.x, patchOffset.y, 0f, 0f));
         waveProperties.SetFloat("_OceanWaveCount", activeWaveCount);
-        waveProperties.SetVector("_OceanGroup", new Vector4(groupWaveVector.x, groupWaveVector.y, groupPhase, groupDepth));
+        Vector4 group = new Vector4(groupWaveVector.x, groupWaveVector.y, groupPhase, groupDepth);
+        waveProperties.SetVector("_OceanGroup", group);
         for (int i = 0; i < activeWaveCount; i++)
         {
-            gpuWaveX[i] = new Vector4(waveDirections[i].x, waveDirections[i].y, waveNumbers[i], wavePhases[i]);
-            gpuWaveZ[i] = new Vector4(waveAmplitudes[i], horizontalAmplitudes[i], 0f, 0f);
+            gpuWaveX[i] = new Vector4(waveDirections[i].x, waveDirections[i].y, 0f, wavePhases[i]);
+            gpuWaveZ[i] = new Vector4(waveAmplitudes[i], horizontalAmplitudes[i], waveVectors[i].x, waveVectors[i].y);
         }
         waveProperties.SetVectorArray("_OceanWaveX", gpuWaveX);
         waveProperties.SetVectorArray("_OceanWaveZ", gpuWaveZ);
-        UpdateContactFoam();
+        if (Application.IsPlaying(gameObject) && foamCompute != null &&
+            SystemInfo.supportsComputeShaders && SystemInfo.SupportsRandomWriteOnRenderTextureFormat(RenderTextureFormat.ARGBHalf))
+        {
+            foam ??= new OceanFoamField(this, foamCompute);
+            foam.Update(time, patchOffset, maxHeight, activeWaveCount, group, gpuWaveX, gpuWaveZ, crestFoamGain,
+                waveProperties);
+        }
+        else
+        {
+            foam?.Dispose();
+            foam = null;
+            waveProperties.SetFloat("_OceanFoamReady", 0f);
+        }
         surfaceRenderer.SetPropertyBlock(waveProperties);
         // The wave envelope never exceeds one, so the summed amplitudes bound the entire mesh.
         mesh.bounds = new Bounds(Vector3.zero, new Vector3(
             size.x + 2f * maxHorizontalDisplacement,
             2f * maxHeight + 0.01f,
             size.y + 2f * maxHorizontalDisplacement));
+        if (farSurface != null && farSurface.Visible) UpdateFarSurface();
     }
 
-    internal void RegisterContactFoam(OceanContactFoamSource source)
+    private void UpdateFarSurface()
     {
-        if (contactFoamSources.Contains(source)) return;
-        contactFoamSources.Add(source);
-        RefreshContactFoamPreview();
-    }
-
-    internal void UnregisterContactFoam(OceanContactFoamSource source)
-    {
-        if (contactFoamSources.Remove(source)) RefreshContactFoamPreview();
-    }
-
-    private void RefreshContactFoamPreview()
-    {
-        // ExecuteAlways.Update may not run again after an object registers in a still scene.
-        if (Application.isPlaying || !isActiveAndEnabled || surfaceRenderer == null || mesh == null) return;
-        surfaceRenderer.GetPropertyBlock(waveProperties);
-        UpdateContactFoam();
-        surfaceRenderer.SetPropertyBlock(waveProperties);
-    }
-
-    private void UpdateContactFoam()
-    {
-        int count = 0;
-        foreach (OceanContactFoamSource source in contactFoamSources)
-        {
-            if (count == MaxContactFoamSources) break;
-            if (source == null || !source.TryGetShaderData(transform, out Vector4 hull, out Vector4 axes)) continue;
-            // Skip objects whose footprint cannot touch this finite water patch.
-            float radius = new Vector2(hull.z, hull.w).magnitude + maxHorizontalDisplacement + 1f;
-            if (Mathf.Abs(hull.x) > size.x * 0.5f + radius || Mathf.Abs(hull.y) > size.y * 0.5f + radius) continue;
-            foamHulls[count] = hull;
-            foamAxes[count] = axes;
-            count++;
-        }
-        waveProperties.SetFloat("_OceanFoamSourceCount", count);
-        if (count == 0) return;
-        waveProperties.SetVectorArray("_OceanFoamHulls", foamHulls);
-        waveProperties.SetVectorArray("_OceanFoamHullAxes", foamAxes);
+        waveProperties.SetFloat("_OceanFoamReady", 0f);
+        farSurface.Update(size, cellSize, mesh.bounds, waveProperties);
     }
 
     private Vector2 PatchOffset
@@ -303,6 +293,10 @@ public sealed class OceanSurface : MonoBehaviour
 
     private void OnDisable()
     {
+        farSurface?.Dispose();
+        farSurface = null;
+        foam?.Dispose();
+        foam = null;
         if (mesh == null) return;
         if (GetComponent<MeshFilter>().sharedMesh == mesh) GetComponent<MeshFilter>().sharedMesh = null;
         if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh);

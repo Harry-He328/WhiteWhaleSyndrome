@@ -128,7 +128,14 @@ internal sealed class FlowEventAssetInspector : ScriptedImporterEditor
         object value = field.Read(node);
         if (field.IsPrefab) { DrawPrefab(label, (string)value, guid => field.Write(node, guid)); return; }
         EditorGUI.BeginChangeCheck();
-        if (value is float number) value = EditorGUILayout.DelayedFloatField(label, number);
+        if (field.Key == nameof(NodeParameters.actionGuid))
+        {
+            var old = AssetDatabase.LoadAssetAtPath<FlowAction>(AssetDatabase.GUIDToAssetPath((string)value ?? ""));
+            var selected = EditorGUILayout.ObjectField(label, old, typeof(FlowAction), false);
+            value = selected == null ? "" : AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(selected));
+        }
+        else if (value is Enum option) value = EditorGUILayout.EnumPopup(label, option);
+        else if (value is float number) value = EditorGUILayout.DelayedFloatField(label, number);
         else if (value is bool state) value = EditorGUILayout.Toggle(label, state);
         else if (value is Vector3 vector) value = EditorGUILayout.Vector3Field(label, vector);
         else if (field.ValueType == typeof(string)) value = EditorGUILayout.DelayedTextField(label, (string)value ?? "");

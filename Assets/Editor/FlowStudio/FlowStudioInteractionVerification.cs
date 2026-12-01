@@ -106,7 +106,7 @@ public static class FlowStudioInteractionVerification
                     Check(ui.Simulation.CurrentNode.type == "wait_travel", "pause and single-step select a pending wait node across event call");
                     break;
                 case 7:
-                    Press("完成移动");
+                    Press($"模拟已航行 {ui.Simulation.CurrentNode.parameters.travelDistance:0.##} 米");
                     Check(ui.Simulation.CurrentDocument.kind == "event" && ui.Simulation.CurrentNode.type == "wait_region", "simulation opens referenced event graph and highlights arrival wait");
                     Press("进入范围"); break;
                 case 8:

@@ -9,118 +9,81 @@ public class PlayerHelmInput : MonoBehaviour
 {
     [SerializeField] private Camera viewCamera;
     [SerializeField, Min(0.1f)] private float reach = 3f;
-    [SerializeField] private DragInputSettings dragSettings;
     [SerializeField] private LayerMask interactionMask = ~0;
 
     private PlayerPickup pickup;
-    private ShipHelm activeHelm;
-    private ShipSail activeSail;
-    private CannonPullHandle activeCannonHandle;
-    private Collider activeCollider;
-    public bool IsDragging => activeHelm != null || activeSail != null || activeCannonHandle != null;
+    private FirstPersonController playerView;
+    private readonly TabletopDragSession session = new TabletopDragSession();
+
+    public bool IsDragging => session.IsDragging;
+    public Vector2 DragDelta => session.Delta;
+    public Vector2 DragLookDelta => session.LookDelta;
+    public Vector2 DragPointerPosition => session.Pointer;
 
     private void Awake()
     {
         pickup = GetComponent<PlayerPickup>();
+        playerView = GetComponent<FirstPersonController>();
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>();
     }
 
     private void Update()
     {
         Mouse mouse = Mouse.current;
+        Keyboard keyboard = Keyboard.current;
+        bool tabletopView = playerView != null && playerView.IsTabletopView;
         bool clicked = mouse != null && mouse.leftButton.wasPressedThisFrame;
-        bool escape = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
-        if (!Application.isFocused || Cursor.lockState != CursorLockMode.Locked ||
-            mouse == null || escape ||
-            pickup.HeldBody != null)
+        bool escape = keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
+        if (!Application.isFocused || (playerView != null && playerView.IsLeanView) ||
+            (!tabletopView && !IsDragging && Cursor.lockState != CursorLockMode.Locked) ||
+            mouse == null || viewCamera == null || escape || pickup.HeldBody != null ||
+            (tabletopView && playerView.IsLeavingTabletopView(keyboard)))
         {
-            EndDrag();
+            session.End();
             return;
         }
 
+        // 桌前相机改变瞄准角度，装置仍需在玩家身体所在位置的可达范围内。
+        Vector3 interactionOrigin = tabletopView ? playerView.InteractionOrigin : viewCamera.transform.position;
+
         if (IsDragging)
         {
-            if (!mouse.leftButton.isPressed ||
-                (activeHelm != null && !activeHelm.isActiveAndEnabled) ||
-                (activeSail != null && !activeSail.isActiveAndEnabled) ||
-                (activeCannonHandle != null && (!activeCannonHandle.isActiveAndEnabled || !activeCannonHandle.CanOperate)) ||
-                activeCollider == null || !activeCollider.enabled || !activeCollider.gameObject.activeInHierarchy ||
-                viewCamera == null || Vector3.Distance(viewCamera.transform.position,
-                    activeCollider.ClosestPoint(viewCamera.transform.position)) > reach)
+            if (!mouse.leftButton.isPressed || !session.CanContinue(interactionOrigin, reach))
             {
-                EndDrag();
+                session.End();
                 return;
             }
 
-            // 鼠标位移已经是本帧的累计量，不再乘 deltaTime。
-            Vector2 delta = mouse.delta.ReadValue();
-            if (activeHelm != null) activeHelm.Turn(delta.x * (dragSettings != null ? dragSettings.helmDegreesPerPixel : 0.4f));
-            else if (activeSail != null) activeSail.Drag(delta.y);
-            else activeCannonHandle.Drag(delta);
+            session.Drag(viewCamera, mouse.delta.ReadValue(), viewCamera.pixelRect);
             return;
         }
 
         if (!clicked) return;
-        if (viewCamera == null)
-        {
+        Vector2 mousePosition = mouse.position.ReadValue();
+        if (tabletopView && !viewCamera.pixelRect.Contains(mousePosition)) return;
+
+        Ray ray = tabletopView
+            ? viewCamera.ScreenPointToRay(mousePosition)
+            : viewCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
+        float rayReach = tabletopView ? reach + Vector3.Distance(ray.origin, interactionOrigin) : reach;
+        ITabletopDragDevice device = TabletopDragPicker.Pick(
+            ray, rayReach, interactionMask, transform, tabletopView, out Collider target);
+        if (device == null) return;
+        if (tabletopView && Vector3.Distance(interactionOrigin, target.ClosestPoint(interactionOrigin)) > reach)
             return;
-        }
-        Ray ray = viewCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
-        // 操作装置共用检测与输入占用，普通碰撞体仍会遮挡。
-        float nearestDistance = float.PositiveInfinity;
-        ShipHelm nearestHelm = null;
-        ShipSail nearestSail = null;
-        CannonPullHandle nearestHandle = null;
-        Collider nearestCollider = null;
-        foreach (RaycastHit hit in Physics.RaycastAll(ray, reach, interactionMask, QueryTriggerInteraction.Collide))
-        {
-            ShipHelm helm = hit.collider.GetComponentInParent<ShipHelm>();
-            ShipSail sail = hit.collider.GetComponentInParent<ShipSail>();
-            CannonPullHandle handle = hit.collider.GetComponentInParent<CannonPullHandle>();
-            if (hit.collider.isTrigger && helm == null && sail == null && handle == null) continue;
-            if (hit.distance >= nearestDistance) continue;
-            nearestDistance = hit.distance;
-            nearestHelm = helm;
-            nearestSail = sail;
-            nearestHandle = handle;
-            nearestCollider = hit.collider;
-        }
 
-        if (nearestHelm != null && nearestHelm.isActiveAndEnabled)
-        {
-            activeHelm = nearestHelm;
-            activeCollider = nearestCollider;
-        }
-        else if (nearestSail != null && nearestSail.isActiveAndEnabled)
-        {
-            activeSail = nearestSail;
-            activeCollider = nearestCollider;
-        }
-        else if (nearestHandle != null && nearestHandle.isActiveAndEnabled && nearestHandle.BeginPull(viewCamera))
-        {
-            activeCannonHandle = nearestHandle;
-            activeCollider = nearestCollider;
-        }
-    }
-
-    private void EndDrag()
-    {
-        if (activeCannonHandle != null) activeCannonHandle.EndPull();
-        activeHelm = null;
-        activeSail = null;
-        activeCannonHandle = null;
-        activeCollider = null;
+        Vector2 pointer = tabletopView ? mousePosition : viewCamera.pixelRect.center;
+        session.Begin(device, target, viewCamera, pointer);
     }
 
     private void OnDisable()
     {
-        EndDrag();
+        session.End();
     }
+
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused)
-        {
-            EndDrag();
-        }
+        if (!focused) session.End();
     }
 }
+

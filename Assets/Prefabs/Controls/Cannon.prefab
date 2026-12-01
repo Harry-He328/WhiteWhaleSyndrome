@@ -2198,6 +2198,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CannonPullHandle
   dragSettings: {fileID: 11400000, guid: 5c17e17dd3518ed48aae63c9069e7aaa, type: 2}
+  visiblePullTravel: 0.32
+  returnDuration: 0.12
+  ropeAttachment: {fileID: 4754086279704929670}
+  hangingRope: {fileID: 1460962523832584552}
+  ringKnot: {fileID: 7541152180899970753}
 --- !u!1 &7665713325486888170
 GameObject:
   m_ObjectHideFlags: 0

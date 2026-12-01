@@ -70,6 +70,7 @@ public class CannonProjectile : MonoBehaviour
         {
             foreach (ProjectileAttack attack in attacks)
                 if (attack.isActiveAndEnabled) attack.OnImpact(impact);
+            CannonFireEvents.RaiseImpacted(impact);
         }
         finally { Destroy(gameObject); }
     }

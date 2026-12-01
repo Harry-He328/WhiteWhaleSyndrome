@@ -31,6 +31,9 @@ namespace WhiteWhale.FlowStudio
         private void BuildSelectionBar(VisualElement parent)
         {
             var bar = Box("selection-bar row"); parent.Add(bar);
+            // The bar floats over the canvas: clicks on it must not start a marquee or clear the selection.
+            bar.RegisterCallback<PointerDownEvent>(evt => evt.StopPropagation());
+            bar.RegisterCallback<WheelEvent>(evt => evt.StopPropagation());
             selectionLabel = Text("点击节点，或在空白处拖动框选", "selection-label"); bar.Add(selectionLabel);
             bar.Add(Box("grow"));
             copyButton = Button("复制", CopySelection, "small"); copyButton.name = "copy-selection"; bar.Add(copyButton);
@@ -126,8 +129,12 @@ namespace WhiteWhale.FlowStudio
                         map.TryGetValue(copy.parameters.flag.Substring(NodeParameters.ConditionPrefix.Length), out string copiedCondition))
                         copy.parameters.flag = NodeParameters.ConditionOutput(copiedCondition);
                     copy.parameters.RemapObjects(copy.type, reference =>
+                        NodeParameters.IsSpeakerOutput(reference) && map.TryGetValue(NodeParameters.SpeakerNodeId(reference), out string releaser)
+                            ? NodeParameters.SpeakerOutput(releaser, NodeParameters.SpeakerName(reference)) :
                         NodeParameters.IsSpawnOutput(reference) && map.TryGetValue(NodeParameters.SpawnNodeId(reference), out string mapped)
-                            ? NodeParameters.SpawnOutput(mapped) : reference);
+                            ? NodeParameters.SpawnOutput(mapped) : NodeParameters.IsActionOutput(reference) &&
+                                map.TryGetValue(reference.Substring(NodeParameters.ActionOutputPrefix.Length), out string producer)
+                                ? NodeParameters.ActionOutputPrefix + producer : reference);
                 }
                 selectedNode = selection.FirstOrDefault();
             });

@@ -12,17 +12,49 @@ namespace WhiteWhale.FlowStudio
         private void BuildNodeFields(VisualElement fields, StudioNode node)
         {
             var p = node.parameters;
+            if (NodeCatalog.Authoring(node.authoringType) != null)
+            {
+                BuildPlannerFields(fields, node);
+                return;
+            }
             switch (node.type)
             {
-                case "call_event": BuildEventPicker(fields, p); break;
+                case NodeCatalog.EncounterAppear:
+                    // The prefab decides which speaker points this node offers as wires, so the card is rebuilt.
+                    ResourceField(fields, "遭遇", p.prefabGuid, false, value => { p.prefabGuid = value; BuildGraph(); });
+                    PositiveNumber(fields, "出现在船前方（米）", p.aheadDistance, value => p.aheadDistance = value);
+                    fields.Add(Text("遭遇里的积木、说话点、刷新距离和消失距离在预制体上设置。每个说话点在节点右侧有一个出口，可拉线到「对话」。", "muted wrap"));
+                    break;
+                case NodeCatalog.Dialogue: BuildDialogueFields(fields, node); break;
+                case NodeCatalog.PieceCommand: case NodeCatalog.WaitPiece:
+                    BuildPieceFields(fields, node);
+                    break;
+                case "call_event":
+                    BuildEventPicker(fields, node);
+                    if (!string.IsNullOrEmpty(p.eventFile))
+                        fields.Add(Button("同步事件出口", () => Try(() => { var ports = EventPorts(p.eventFile);
+                            Edit(() => SetResultPorts(node, ports)); RefreshAll(); })));
+                    var inputs = new Foldout { text = "这个事件要用到的物件和位置" };
+                    fields.Add(inputs);
+                    OptionalObject(inputs, "物件", node, p.item, value => p.item = value);
+                    OptionalObject(inputs, "作用目标", node, p.target, value => p.target = value);
+                    OptionalObject(inputs, "对应位置", node, p.destination, value => p.destination = value);
+                    break;
                 case "on_signal":
-                    Field(fields, "玩家操作", p.triggerDescription ?? "", value => Edit(() => p.triggerDescription = value), true);
-                    BuildEventPicker(fields, p);
+                    Bool(fields, "启用信号响应", p.executableTrigger, value => { Edit(() => p.executableTrigger = value); BuildInspector(); });
+                    if (p.executableTrigger)
+                    {
+                        BuildSignalField(fields, node);
+                        OptionalObject(fields, "对应位置", node, p.destination, value => p.destination = value);
+                    }
+                    else Field(fields, "设计备注", p.triggerDescription ?? "", value => Edit(() => p.triggerDescription = value), true);
+                    BuildEventPicker(fields, node);
                     break;
                 case "wait_near":
                     BuildDistanceFields(fields, node);
                     break;
                 case "wait_travel":
+                    ObjectField(fields, "移动对象", node, p.subject, value => p.subject = value);
                     PositiveNumber(fields, "累计移动距离（米）", p.travelDistance, value => p.travelDistance = value);
                     Bool(fields, "仅计算水平距离", p.planarDistance, value => Edit(() => p.planarDistance = value));
                     break;
@@ -32,6 +64,10 @@ namespace WhiteWhale.FlowStudio
                 case "wait_confirmation":
                     Field(fields, "提示内容", p.note, value => Edit(() => p.note = value), true);
                     break;
+                case "feedback":
+                    Field(fields, "反馈内容", p.note ?? "", value => Edit(() => p.note = value), true);
+                    PositiveNumber(fields, "显示时长（秒）", p.seconds, value => p.seconds = value);
+                    break;
                 case "choice":
                     Field(fields, "提示内容", p.note, value => Edit(() => p.note = value), true);
                     Field(fields, "选项一", p.firstChoice, value => Edit(() => p.firstChoice = value));
@@ -39,32 +75,213 @@ namespace WhiteWhale.FlowStudio
                     break;
                 case "spawn": BuildSpawnFields(fields, node); break;
                 case "transfer":
-                    ObjectField(fields, "物件", node, p.item, value => p.item = value, other: p.destination);
-                    LocationField(fields, "目标位置", node, p.destination, reference =>
-                    {
-                        p.destination = reference;
-                        ResetLegacyDestination(p);
-                    }, other: p.item);
+                    MoveFields(fields, node);
                     BuildLocationAdjustment(fields, node, p.destination);
                     break;
                 case "run_action": BuildActionFields(fields, node); break;
                 case "set_flag":
+                    ChoiceField(fields, "记录范围", p.progressScope ?? "", new[] { ("", "本流程"),
+                        ("challenge", "本次挑战"), ("room", "房间进度（跨重试）") }, value => p.progressScope = value);
+                    if (p.HasNamedProgress) Field(fields, "进度名称", p.progressKey ?? "", value => Edit(() => p.progressKey = value.Trim()));
                     ChoiceField(fields, "结果", p.value ? "yes" : "no",
                         new[] { ("yes", "是"), ("no", "否") }, value => p.value = value == "yes");
                     break;
-                case "branch": BuildConditionFields(fields, node); break;
+                case "branch": case "wait_condition": BuildConditionFields(fields, node); break;
                 case "end":
+                    Field(fields, "返回名称（可选）", p.resultName ?? "", value => Edit(() => p.resultName = value.Trim()));
                     ChoiceField(fields, VisibleDocument.kind == "event" ? "事件结果" : "流程结果", p.success ? "success" : "failure",
                         new[] { ("success", "成功"), ("failure", "失败") }, value => p.success = value == "success");
                     break;
             }
         }
 
+        /// <summary>Pieces of the encounter this event releases, read from the prefab.</summary>
+        private WhiteWhale.Encounters.FlowPiece[] EncounterPieces()
+        {
+            var appear = VisibleDocument.nodes.FirstOrDefault(n => n?.type == NodeCatalog.EncounterAppear);
+            return appear != null && Files.ResolveAsset(appear.parameters.prefabGuid) is GameObject prefab
+                ? WhiteWhale.Encounters.FlowPiece.In(prefab).ToArray() : Array.Empty<WhiteWhale.Encounters.FlowPiece>();
+        }
+
+        private void BuildPieceFields(VisualElement fields, StudioNode node)
+        {
+            var p = node.parameters;
+            bool command = node.type == NodeCatalog.PieceCommand;
+            var pieces = EncounterPieces();
+            if (pieces.Length == 0)
+            {
+                fields.Add(Text("先在流程里「放出遭遇」并选好遭遇预制体，这里才能选积木。", "muted wrap"));
+                return;
+            }
+            var groups = pieces.GroupBy(piece => piece.PieceName).ToArray();
+            ChoiceField(fields, "积木", p.piece, groups.Select(group => (group.Key, group.Count() > 1
+                    ? group.Key + " ×" + group.Count() : group.Key + " · " + group.First().KindLabel)).Prepend(("", "选择积木")),
+                value => { p.piece = value; p.pieceAction = ""; });
+            var chosen = groups.FirstOrDefault(group => group.Key == p.piece)?.ToArray();
+            if (chosen == null) return;
+            var options = chosen.Select(piece => command ? piece.Commands : piece.Awaitable)
+                .Aggregate((IEnumerable<string>)null, (all, next) => all == null ? next : all.Intersect(next)).ToArray();
+            ChoiceField(fields, command ? "指令" : "等哪件事", p.pieceAction,
+                options.Select(option => (option, option)).Prepend(("", command ? "选择指令" : "选择事件")),
+                value => p.pieceAction = value);
+            if (chosen.Length > 1)
+                fields.Add(Text(command ? "同名的 " + chosen.Length + " 块积木会一起执行。" : "任意一块发生过就继续。", "muted wrap"));
+            else if (!command)
+                fields.Add(Text(chosen[0].Conditions.Contains(p.pieceAction) ? "这个状态此刻成立就继续。" :
+                    "遭遇出现后这件事发生过就继续，提前发生也算。", "muted wrap"));
+        }
+
+        private void BuildDialogueFields(VisualElement fields, StudioNode node)
+        {
+            var p = node.parameters;
+            p.lines ??= new List<DialogueLine>();
+            p.choices ??= new List<DialogueChoice>();
+            p.speakers ??= new List<string>();
+
+            void Rebuild() { BuildGraph(); BuildInspector(); }
+
+            Bool(fields, "旁白（不显示气泡，字幕在屏幕下方）", p.narration, value =>
+            {
+                Edit(() => { p.narration = value; if (value) p.speakers.Clear(); });
+                Rebuild();
+            });
+            if (!p.narration)
+            {
+                fields.Add(Text("说话者", "picker-label"));
+                if (!string.IsNullOrEmpty(p.Speaker))
+                {
+                    fields.Add(Text(ReferenceLabel(p.Speaker), "wrap"));
+                    fields.Add(Button("断开说话者", () => { Edit(() => p.speakers.Clear()); Rebuild(); }, "quiet"));
+                }
+                else
+                    fields.Add(Text("从「放出遭遇」的说话点，或「生成物件」的「生成结果」，拉一根线到节点左侧的「说话者」。", "muted wrap"));
+                bool wired = NodeParameters.IsSpeakerOutput(p.Speaker) || NodeParameters.IsSpawnOutput(p.Speaker);
+                ObjectField(fields, "或选择已有对象", node, wired ? null : p.Speaker,
+                    value => { p.speakers = new List<string> { value }; wires.MarkDirtyRepaint(); }, placeholder: "选择场景对象");
+                fields.Add(Text("气泡位置和嗓音在对象的「说话点」组件上设置；没有说话点时，气泡出现在模型顶部。", "muted wrap"));
+            }
+
+            fields.Add(Text("台词", "group-label"));
+            for (int i = 0; i < p.lines.Count; i++)
+            {
+                int index = i;
+                var line = p.lines[index] ??= new DialogueLine();
+                var text = Field(fields, "第 " + (index + 1) + " 句", line.text ?? "", value => Edit(() => line.text = value), true);
+                text.name = "dialogue-line-" + index;
+                var row = Box("row"); fields.Add(row);
+                var up = Button("上移", () => { Edit(() => { p.lines.RemoveAt(index); p.lines.Insert(index - 1, line); }); BuildInspector(); }, "small");
+                up.SetEnabled(index > 0); row.Add(up);
+                var down = Button("下移", () => { Edit(() => { p.lines.RemoveAt(index); p.lines.Insert(index + 1, line); }); BuildInspector(); }, "small");
+                down.SetEnabled(index < p.lines.Count - 1); row.Add(down);
+                var remove = Button("删除", () => { Edit(() => p.lines.RemoveAt(index)); BuildInspector(); }, "small");
+                remove.SetEnabled(p.lines.Count > 1); row.Add(remove);
+            }
+            var addLine = Button("＋ 添加句子", () =>
+            {
+                Edit(() => p.lines.Add(new DialogueLine()));
+                BuildInspector();
+                inspector.schedule.Execute(() => inspector.Q<TextField>("dialogue-line-" + (p.lines.Count - 1))?.Focus());
+            }, "quiet");
+            addLine.name = "dialogue-add-line";
+            fields.Add(addLine);
+
+            fields.Add(Text("结尾选项（可选）", "group-label"));
+            if (p.choices.Count == 0)
+                fields.Add(Text("没有选项时，说完走「完成」出口。添加选项后，每个选项是一个出口，玩家按数字键选择。", "muted wrap"));
+            for (int i = 0; i < p.choices.Count; i++)
+            {
+                int index = i;
+                var choice = p.choices[index] ??= new DialogueChoice();
+                Field(fields, "选项 " + (index + 1), choice.text ?? "", value => Edit(() => choice.text = value.Trim()));
+                fields.Add(Button("删除选项 " + (index + 1), () =>
+                {
+                    Edit(() =>
+                    {
+                        p.choices.RemoveAt(index);
+                        var exit = Document.Output(node.id, choice.id);
+                        // The last reply's wire becomes the plain 「完成」 exit again.
+                        if (exit != null && p.choices.Count == 0 && Document.Output(node.id, "next") == null) exit.port = "next";
+                        else Document.edges.RemoveAll(edge => edge.from == node.id && edge.port == choice.id);
+                    });
+                    Rebuild();
+                }, "small"));
+            }
+            if (p.choices.Count < NodeCatalog.MaxDialogueChoices)
+                fields.Add(Button("＋ 添加选项", () =>
+                {
+                    Edit(() =>
+                    {
+                        var added = new DialogueChoice();
+                        p.choices.Add(added);
+                        // The first reply takes over the existing 「完成」 wire.
+                        if (p.choices.Count == 1 && Document.Output(node.id, "next") is StudioEdge done) done.port = added.id;
+                    });
+                    Rebuild();
+                }, "quiet"));
+        }
+
+        private void BuildPlannerFields(VisualElement fields, StudioNode node)
+        {
+            var p = node.parameters;
+            switch (node.type)
+            {
+                case "spawn":
+                    BuildSpawnFields(fields, node, true);
+                    break;
+                case "transfer":
+                    MoveFields(fields, node);
+                    break;
+                case "wait_travel":
+                    PositiveNumber(fields, "航行多少米", p.travelDistance, value => p.travelDistance = value);
+                    break;
+                case "wait_region":
+                    BuildRegionFields(fields, node, true);
+                    break;
+                case "wait_signal": case "on_signal":
+                    if (p.signal == FlowSignals.RoomCompleted) ProgressName(fields, p);
+                    else if (p.signal != FlowSignals.Damaged)
+                        OptionalObject(fields, "哪个物件", node, p.item, value => p.item = value,
+                            p.signal == FlowSignals.ItemPickedUp ? AcceptsPickup : null, "任意物件");
+                    if (p.signal == FlowSignals.ItemUsed || p.signal == FlowSignals.ItemPlaced)
+                        OptionalObject(fields, p.signal == FlowSignals.ItemUsed ? "用在哪里" : "放到哪里", node, p.target,
+                            value => p.target = value, placeholder: "任意目标");
+                    if (node.type == "on_signal")
+                    {
+                        BuildEventPicker(fields, node);
+                        var mapping = new Foldout { text = "传给事件的位置", value = !string.IsNullOrEmpty(p.destination) };
+                        OptionalObject(mapping, "对应位置", node, p.destination, value => p.destination = value);
+                        fields.Add(mapping);
+                    }
+                    break;
+                case "branch" when p.conditionKind == "distance":
+                    ObjectField(fields, "第一个物件", node, p.subject, value => p.subject = value, other: p.target);
+                    ObjectField(fields, "第二个物件", node, p.target, value => p.target = value, other: p.subject);
+                    PositiveNumber(fields, "相距不超过（米）", p.radius, value => p.radius = value);
+                    break;
+                case "branch" when p.conditionKind == "label":
+                    BuildLabelFields(fields, node);
+                    break;
+                case "set_flag": case "branch": case "wait_condition":
+                    ProgressName(fields, p);
+                    break;
+            }
+        }
+
+        private void ProgressName(VisualElement fields, NodeParameters p)
+        {
+            var names = VisibleDocument.nodes.Select(n => n.parameters)
+                .Where(other => other != p && other.progressScope == p.progressScope && !string.IsNullOrWhiteSpace(other.progressKey))
+                .Select(other => other.progressKey).Distinct().OrderBy(key => key).ToArray();
+            Field(fields, p.progressScope == "room" ? "机关名称" : "哪件事", p.progressKey ?? "", value => Edit(() => p.progressKey = value.Trim()));
+            if (names.Length != 0)
+                fields.Add(Button("从本图已用名称选择", () => OpenPicker("选择名称", names.Select(name =>
+                    new PickerOption(name, name, "")), "暂无名称", key => { Edit(() => p.progressKey = key); BuildInspector(); })));
+        }
+
         private void BuildSignalField(VisualElement fields, StudioNode node)
         {
             var p = node.parameters;
-            ChoiceField(fields, "玩家操作", p.signal,
-                new[] { ("", "选择玩家操作"), (FlowSignals.ItemPickedUp, FlowSignals.Label(FlowSignals.ItemPickedUp)) },
+            ChoiceField(fields, "信号", p.signal, FlowSignals.Options.Prepend(("", "选择信号")).ToArray(),
                 value => p.signal = value);
             if (p.signal == FlowSignals.ItemPickedUp)
             {
@@ -75,25 +292,36 @@ namespace WhiteWhale.FlowStudio
                     Edit(() => p.item = "");
                     BuildInspector();
                 }, "quiet"));
-                fields.Add(Text("后续节点可引用「玩家拾取的物件」。", "muted wrap"));
             }
+            else OptionalObject(fields, "指定物件", node, p.item, value => p.item = value);
+            OptionalObject(fields, "指定接收方", node, p.target, value => p.target = value);
+        }
+
+        private void OptionalObject(VisualElement fields, string label, StudioNode node, string current, Action<string> assign,
+            Func<string, GameObject, bool> accepts = null, string placeholder = "未指定")
+        {
+            ObjectField(fields, label, node, current, assign, accepts, placeholder: placeholder);
+            if (!string.IsNullOrEmpty(current)) fields.Add(Button("清除" + label, () => { Edit(() => assign("")); BuildInspector(); }));
         }
 
         private void BuildDistanceFields(VisualElement fields, StudioNode node)
         {
             var p = node.parameters;
-            if (node.type == "wait_near")
-                GeneratedTargetField(fields, node);
-            else
-                ObjectField(fields, "参照对象", node, p.target, value => p.target = value,
-                    other: NodeParameters.PlayerShip, placeholder: "选择参照对象");
+            ObjectField(fields, "对象 A", node, p.subject, value => p.subject = value, other: p.target);
+            ObjectField(fields, "对象 B", node, p.target, value => p.target = value, other: p.subject);
             PositiveNumber(fields, "距离上限（米）", p.radius, value => p.radius = value);
             Bool(fields, "仅计算水平距离", p.planarDistance, value => Edit(() => p.planarDistance = value));
         }
 
-        private void BuildRegionFields(VisualElement fields, StudioNode node)
+        private void BuildRegionFields(VisualElement fields, StudioNode node, bool ship = false)
         {
             var p = node.parameters;
+            if (!ship)
+            {
+                ObjectField(fields, "检测对象", node, p.subject, value => p.subject = value);
+                ChoiceField(fields, "通过时机", p.requireEntry ? "enter" : "inside", new[] { ("inside", "位于范围内即可"),
+                    ("enter", "从外部进入时") }, value => p.requireEntry = value == "enter");
+            }
             if (!p.placeRadius)
                 fields.Add(Text("旧范围无法转换，请重新设置范围中心和半径。", "muted wrap"));
             if (NodeParameters.IsSpawnOutput(p.target))
@@ -111,7 +339,7 @@ namespace WhiteWhale.FlowStudio
             }
             else
             {
-                if (VisibleDocument.kind == "event")
+                if (!ship && VisibleDocument.kind == "event")
                     fields.Add(Text("将「生成结果」拖到「范围中心」，即可使用生成物件的位置。", "muted wrap"));
                 LocationField(fields, "中心位置", node, p.target, reference =>
                     {
@@ -119,7 +347,7 @@ namespace WhiteWhale.FlowStudio
                         p.placeRadius = true;
                         ResetLegacyDestination(p);
                     },
-                    sceneOnly: true, other: NodeParameters.PlayerShip);
+                    sceneOnly: !ship);
             }
             PositiveNumber(fields, "半径（米）", p.radius, value => { p.radius = value; p.placeRadius = true; });
             BuildLocationAdjustment(fields, node, p.target);
@@ -131,14 +359,25 @@ namespace WhiteWhale.FlowStudio
             var recorded = VisibleDocument.nodes.Where(candidate => candidate.type == "set_flag" &&
                 VisibleDocument.CanReferenceOutput(candidate.id, node.id))
                 .Select(candidate => (NodeParameters.ConditionOutput(candidate.id), candidate.Name + " · " + NodeReferenceDetail(candidate))).ToArray();
-            if (recorded.Length != 0 || !p.checkDistance)
-                ChoiceField(fields, "条件类型", p.checkDistance ? "distance" : "recorded",
-                    new[] { ("distance", "玩家船距离"), ("recorded", "已记录结果") },
-                    value => p.checkDistance = value == "distance");
-            if (p.checkDistance)
+            ChoiceField(fields, "条件", p.conditionKind, new[] { ("choose", "选择条件"), ("distance", "两对象间距"),
+                ("label", "物件具有标签"), ("recorded", "已记录结果"), ("progress", "命名进度") }, value =>
+                { p.conditionKind = value; if (value == "progress" && !p.HasNamedProgress) p.progressScope = "room"; });
+            if (p.conditionKind == "choose") return;
+            if (p.conditionKind == "progress")
+            {
+                ChoiceField(fields, "读取范围", p.progressScope, new[] { ("challenge", "本次挑战"), ("room", "房间进度") }, value => p.progressScope = value);
+                Field(fields, "进度名称", p.progressKey ?? "", value => Edit(() => p.progressKey = value.Trim()));
+                Bool(fields, "期望值", p.value, value => Edit(() => p.value = value));
+                return;
+            }
+            if (p.conditionKind == "label")
+            {
+                BuildLabelFields(fields, node);
+                return;
+            }
+            if (p.conditionKind == "distance")
             {
                 BuildDistanceFields(fields, node);
-                fields.Add(Text("玩家船与参照对象的距离在上限以内时，进入「满足」分支。", "muted wrap"));
                 return;
             }
             if (recorded.Length == 0)
@@ -150,9 +389,36 @@ namespace WhiteWhale.FlowStudio
             fields.Add(Text("结果为「是」时，进入「满足」分支。", "muted wrap"));
         }
 
-        private void BuildSpawnFields(VisualElement fields, StudioNode node)
+        private void BuildLabelFields(VisualElement fields, StudioNode node)
         {
             var p = node.parameters;
+            ObjectField(fields, "物件", node, p.target, value => p.target = value);
+            ChoiceField(fields, "标签", p.requiredLabel.ToString(), Enum.GetValues(typeof(ItemLabel)).Cast<ItemLabel>()
+                .Select(label => (label.ToString(), typeof(ItemLabel).GetField(label.ToString())
+                    .GetCustomAttributes(typeof(InspectorNameAttribute), false).OfType<InspectorNameAttribute>()
+                    .FirstOrDefault()?.displayName ?? label.ToString())).ToArray(),
+                value => p.requiredLabel = (ItemLabel)Enum.Parse(typeof(ItemLabel), value));
+        }
+
+        private void MoveFields(VisualElement fields, StudioNode node)
+        {
+            var p = node.parameters;
+            ObjectField(fields, "移动哪个物件", node, p.item, value => p.item = value, other: p.destination);
+            LocationField(fields, "移到哪里", node, p.destination, reference =>
+            {
+                p.destination = reference;
+                ResetLegacyDestination(p);
+            }, other: p.item);
+        }
+
+        private void BuildSpawnFields(VisualElement fields, StudioNode node, bool simple = false)
+        {
+            var p = node.parameters;
+            if (!simple) Field(fields, "实例名称", p.roleName ?? "", value => Edit(() => p.roleName = value.Trim()));
+            if (!simple) ChoiceField(fields, "物件保留到", p.keepAcrossRetry ? "room" : p.keepUntilRetry ? "challenge" : "session",
+                new[] { ("session", "本流程清理"), ("challenge", "本次挑战重试"), ("room", "房间进度（跨重试）") },
+                value => { p.keepAcrossRetry = value == "room"; p.keepUntilRetry = value == "challenge"; });
+            if (p.keepAcrossRetry && !simple) Field(fields, "唯一物件名称", p.progressKey ?? "", value => Edit(() => p.progressKey = value.Trim()));
             string guid = VisibleDocument.PrefabGuid(node);
             ResourceField(fields, "物件", guid, false, value =>
             {
@@ -170,8 +436,14 @@ namespace WhiteWhale.FlowStudio
                 ResetLegacyDestination(p);
             });
 
-            if (p.placement == "projected" || p.parentToTargetRoot || p.spawnScale != 1f)
-                BuildExistingPlacement(fields, node);
+            if (simple)
+            {
+                var details = new Foldout { text = "给这个物件起名" };
+                Field(details, "图中名称", p.roleName ?? "", value => Edit(() => p.roleName = value.Trim()));
+                fields.Add(details);
+                return;
+            }
+            BuildExistingPlacement(fields, node);
             if (p.placement != "projected") BuildLocationAdjustment(fields, node, p.destination);
         }
 
@@ -225,6 +497,8 @@ namespace WhiteWhale.FlowStudio
             var p = node.parameters;
             var options = new Foldout { text = "摆放设置" };
             fields.Add(options);
+            ChoiceField(options, "布置方式", p.placement, new[] { ("anchor", "对齐定位点"), ("relative", "相对定位点偏移"),
+                ("projected", "按对象朝向投影") }, value => p.placement = value);
             if (p.placement == "projected")
             {
                 options.Add(Text("水平位置随朝向参照移动，高度由「放置位置」决定。", "muted wrap"));
@@ -242,9 +516,8 @@ namespace WhiteWhale.FlowStudio
                     BuildInspector();
                 }));
             }
-            if (p.spawnScale != 1f)
-                PositiveNumber(options, "缩放倍数", p.spawnScale, value => p.spawnScale = value);
-            if (p.parentToTargetRoot) options.Add(Text("物件归属沿用当前场景设置。", "muted wrap"));
+            PositiveNumber(options, "缩放倍数", p.spawnScale, value => p.spawnScale = value);
+            Bool(options, "跟随目标根对象", p.parentToTargetRoot, value => Edit(() => p.parentToTargetRoot = value));
         }
 
         private void BuildOffset(VisualElement fields, NodeParameters p)
@@ -295,10 +568,25 @@ namespace WhiteWhale.FlowStudio
             {
                 if (p.actionGuid == value) return;
                 p.actionGuid = value;
+                SetResultPorts(node, (Files.ResolveAsset(value) as FlowAction)?.ResultPorts);
+                p.actionInputs = null;
                 p.item = "";
                 p.destination = "";
             });
             if (Files.ResolveAsset(p.actionGuid) is not FlowAction action) return;
+            foreach (string key in action.AdditionalInputs)
+            {
+                var input = p.actionInputs?.Find(i => i?.name == key);
+                ObjectField(fields, key, node, input?.reference, value =>
+                {
+                    if (input == null)
+                    {
+                        input = new FlowObjectInput { name = key };
+                        (p.actionInputs ??= new System.Collections.Generic.List<FlowObjectInput>()).Add(input);
+                    }
+                    input.reference = value;
+                });
+            }
             if (!string.IsNullOrWhiteSpace(action.Description)) fields.Add(Text(action.Description, "muted wrap"));
             if (!string.IsNullOrEmpty(action.SubjectLabel))
                 ObjectField(fields, action.SubjectLabel, node, p.item, value => p.item = value,

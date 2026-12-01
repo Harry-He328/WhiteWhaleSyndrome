@@ -1,0 +1,130 @@
+#pragma kernel UpdateFoam
+
+#include "OceanGpuWaves.hlsl"
+
+struct FoamStamp
+{
+    float4 shape;  // center XZ, half-width, half-length
+    float4 motion; // forward XZ, amount, contact-ring width (0 for a wake)
+};
+
+Texture2D<float4> _PreviousFoam;
+RWTexture2D<float4> _NextFoam;
+StructuredBuffer<FoamStamp> _FoamStamps;
+StructuredBuffer<int> _FoamTileHeads;
+StructuredBuffer<int2> _FoamTileLinks;
+int2 _FoamSize, _FoamHistoryOffset;
+int _FoamTileColumns, _FoamHistoryReady;
+float4 _FoamBounds; // origin XZ, texel size, simulation time
+float4 _FoamDecay;
+float _CrestFoamGain;
+groupshared float crestCompression[9];
+
+float2 ReadHistory(int2 cell)
+{
+    if (any(cell < 0) || any(cell >= _FoamSize))
+        return 0.0;
+    return _PreviousFoam.Load(int3(cell, 0)).rg;
+}
+
+float Hash(float2 cell)
+{
+    float3 p = frac(cell.xyx * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float BrokenEdge(float2 oceanXZ)
+{
+    float2 cell = floor(oceanXZ);
+    float2 f = smoothstep(0.0, 1.0, frac(oceanXZ));
+    return lerp(lerp(Hash(cell), Hash(cell + float2(1, 0)), f.x),
+        lerp(Hash(cell + float2(0, 1)), Hash(cell + 1), f.x), f.y);
+}
+
+float StampFoam(FoamStamp stamp, float2 oceanXZ)
+{
+    float2 forward = stamp.motion.xy;
+    float2 delta = oceanXZ - stamp.shape.xy;
+    float2 local = float2(dot(delta, float2(forward.y, -forward.x)), dot(delta, forward));
+    float2 halfSize = stamp.shape.zw;
+    float radius = length(local / halfSize);
+    float width = stamp.motion.w;
+    if (width > 0.0)
+    {
+        float gradient = max(length(local / (halfSize * halfSize)), 0.0001);
+        float edge = radius * (radius - 1.0) / gradient;
+        if (radius < 0.4 || edge < -width * 0.75 || edge > width * 1.5)
+            return 0.0;
+        float breakup = BrokenEdge(oceanXZ * 1.15 + _FoamBounds.w * float2(0.33, -0.28));
+        float band = smoothstep(-width * 0.75, 0.0, edge) *
+            (1.0 - smoothstep(0.0, width * lerp(0.95, 1.5, breakup), edge));
+        return band * smoothstep(0.4, 0.8, radius) * lerp(0.5, 1.0, breakup) * stamp.motion.z;
+    }
+    if (radius >= 1.0)
+        return 0.0;
+    float wakeTexture = BrokenEdge(oceanXZ * 1.05);
+    return (1.0 - smoothstep(0.0, 1.0, radius)) * lerp(0.45, 1.0, wakeTexture) * stamp.motion.z;
+}
+
+[numthreads(8, 8, 1)]
+void UpdateFoam(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
+    uint3 local : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
+    int2 cell = int2(id.xy);
+    if (_CrestFoamGain > 0.0)
+    {
+        // Evaluate the wave Jacobian on a coarser grid than the narrow contact marks.
+        if (lane < 9)
+        {
+            float2 sampleCell = group.xy * 8 + uint2(lane % 3, lane / 3) * 4 + 0.5;
+            float2 samplePoint = _FoamBounds.xy + sampleCell * _FoamBounds.z;
+            float3 tangentX, tangentZ;
+            OceanDisplace(samplePoint, true, tangentX, tangentZ);
+            crestCompression[lane] = 1.0 - (tangentX.x * tangentZ.z - tangentX.z * tangentZ.x);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (any(cell >= _FoamSize))
+        return;
+
+    float2 oceanXZ = _FoamBounds.xy + (float2(cell) + 0.5) * _FoamBounds.z;
+    float2 history = 0.0;
+    if (_FoamHistoryReady != 0)
+    {
+        int2 oldCell = cell + _FoamHistoryOffset;
+        history = ReadHistory(oldCell);
+        // Diffuse the interaction marks as the water breaks them up.
+        float neighbours = ReadHistory(oldCell + int2(1, 0)).g + ReadHistory(oldCell - int2(1, 0)).g +
+            ReadHistory(oldCell + int2(0, 1)).g + ReadHistory(oldCell - int2(0, 1)).g;
+        history.g = lerp(history.g, neighbours * 0.25, 0.13);
+    }
+    history *= _FoamDecay.xy;
+
+    float crest = 0.0;
+    if (_CrestFoamGain > 0.0)
+    {
+        uint2 coarse = local.xy / 4;
+        float2 blend = frac(local.xy * 0.25);
+        uint i = coarse.x + coarse.y * 3;
+        float compression = lerp(lerp(crestCompression[i], crestCompression[i + 1], blend.x),
+            lerp(crestCompression[i + 3], crestCompression[i + 4], blend.x), blend.y);
+        if (compression > 0.16)
+        {
+            float breakup = BrokenEdge(oceanXZ * 0.65);
+            crest = smoothstep(0.16, 0.41, compression) * lerp(0.60, 1.0, breakup) * _CrestFoamGain;
+        }
+    }
+
+    uint tile = group.x + group.y * (uint)_FoamTileColumns;
+    float interaction = history.g;
+    [loop]
+    for (int link = _FoamTileHeads[tile]; link >= 0;)
+    {
+        int2 entry = _FoamTileLinks[link];
+        interaction = max(interaction, StampFoam(_FoamStamps[entry.x], oceanXZ));
+        link = entry.y;
+    }
+
+    _NextFoam[cell] = float4(max(history.r, crest), interaction, 0.0, 0.0);
+}

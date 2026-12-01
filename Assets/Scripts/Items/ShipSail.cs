@@ -2,7 +2,7 @@ using UnityEngine;
 
 /// <summary>下拉绳子使帆上移收起；反向拖动放帆。帆和船速均按放帆比例线性变化。</summary>
 [DisallowMultipleComponent]
-public class ShipSail : MonoBehaviour
+public class ShipSail : MonoBehaviour, ITabletopDragDevice
 {
     [SerializeField] private ShipMovement ship;
     [SerializeField] private OceanRoomBridge oceanBridge;
@@ -25,6 +25,10 @@ public class ShipSail : MonoBehaviour
     private Vector3 haulingPulleyPoint;
 
     public float SailAmount => sailAmount;
+
+    public bool CanOperate => isActiveAndEnabled;
+    public float DragSpeedMultiplier => dragSettings != null ? dragSettings.sailDragMultiplier : 0.5f;
+    public bool LocksView => false;
 
     private void Awake()
     {
@@ -49,11 +53,34 @@ public class ShipSail : MonoBehaviour
         SetSailAmount(sailAmount);
     }
 
-    // 鼠标 Y 位移向上为正：向上放绳，帆下降；向下拉绳，帆上升。
-    public void Drag(float verticalPixels)
+    // 抓起帆绳不需要额外状态，抓到就能收放。
+    public bool BeginDrag(Camera viewCamera) => true;
+
+    public void EndDrag() { }
+
+    /// <summary>按纵移换算放帆量；绳把手在屏幕上走多远，准星就走多远。</summary>
+    public Vector2 Drag(Camera viewCamera, Vector2 previousPointer, Vector2 pointer)
     {
+        Vector2 pointerDelta = pointer - previousPointer;
         float sensitivity = dragSettings != null ? dragSettings.sailAmountPerPixel : 0.00175f;
-        SetSailAmount(sailAmount + verticalPixels * sensitivity);
+        float followGain = dragSettings != null ? dragSettings.sailFollowGain : 1f;
+        float screenTravel = HandleScreenTravel(viewCamera);
+        float amountPerPixel = screenTravel > 1f ? followGain / screenTravel : sensitivity;
+        SetSailAmount(sailAmount + pointerDelta.y * amountPerPixel);
+        return pointerDelta;
+    }
+
+    private float HandleScreenTravel(Camera viewCamera)
+    {
+        if (viewCamera == null) return 0f;
+        Transform handleParent = transform.parent;
+        Vector3 loweredHandle = handleParent != null
+            ? handleParent.TransformPoint(releasedHandlePosition)
+            : releasedHandlePosition;
+        Vector3 raisedHandle = handleParent != null
+            ? handleParent.TransformPoint(releasedHandlePosition - Vector3.up * handleTravel)
+            : releasedHandlePosition - Vector3.up * handleTravel;
+        return Vector2.Distance(viewCamera.WorldToScreenPoint(loweredHandle), viewCamera.WorldToScreenPoint(raisedHandle));
     }
 
     public void SetSailAmount(float amount)
@@ -66,8 +93,8 @@ public class ShipSail : MonoBehaviour
         sailVisual.localPosition = loweredSailPosition + Vector3.up * (raised * sailTravel);
         lowerSpar.localPosition = loweredSparPosition + Vector3.up * (raised * sailTravel);
         transform.localPosition = releasedHandlePosition - Vector3.up * (raised * handleTravel);
-        UpdateRope(haulingRope, transform.TransformPoint(haulingAttachment), pulley.TransformPoint(haulingPulleyPoint));
-        UpdateRope(sailLiftRope, lowerSpar.TransformPoint(liftAttachment), pulley.TransformPoint(liftPulleyPoint));
+        RopeStretch.Apply(haulingRope, transform.TransformPoint(haulingAttachment), pulley.TransformPoint(haulingPulleyPoint));
+        RopeStretch.Apply(sailLiftRope, lowerSpar.TransformPoint(liftAttachment), pulley.TransformPoint(liftPulleyPoint));
         if (oceanBridge != null) oceanBridge.SetSailAmount(sailAmount);
         else if (ship != null) ship.SetSailAmount(sailAmount);
     }
@@ -81,16 +108,6 @@ public class ShipSail : MonoBehaviour
         top = aIsTop ? a : b;
     }
 
-    private static void UpdateRope(Transform rope, Vector3 bottom, Vector3 top)
-    {
-        Vector3 localBottom = rope.parent.InverseTransformPoint(bottom);
-        Vector3 localTop = rope.parent.InverseTransformPoint(top);
-        Vector3 direction = localTop - localBottom;
-        rope.localPosition = (localBottom + localTop) * 0.5f;
-        if (direction.sqrMagnitude > 0.000001f)
-            rope.localRotation = Quaternion.FromToRotation(Vector3.up, direction);
-        Vector3 scale = rope.localScale;
-        scale.y = direction.magnitude * 0.5f;
-        rope.localScale = scale;
-    }
 }
+
+

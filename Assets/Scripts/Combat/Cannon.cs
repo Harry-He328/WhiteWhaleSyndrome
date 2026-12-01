@@ -30,6 +30,7 @@ public class Cannon : MonoBehaviour
         if (owner != null) shot.transform.SetParent(owner.transform.parent, true);
         Vector3 inheritedVelocity = owner != null ? owner.GetPointVelocity(transform.position) : Vector3.zero;
         shot.Launch(owner, direction * definition.muzzleSpeed + inheritedVelocity);
+        CannonFireEvents.RaiseFired(this, shot);
         OceanVisualEvents.Notify(gameObject.scene);
         nextFireTime = Time.time + definition.cooldown;
         return true;

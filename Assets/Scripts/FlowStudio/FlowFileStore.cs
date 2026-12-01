@@ -13,6 +13,8 @@ namespace WhiteWhale.FlowStudio
         [Serializable]
         private sealed class LaunchSettings { public string mainFile; }
         private readonly Dictionary<string, UnityEngine.Object> assets = new Dictionary<string, UnityEngine.Object>();
+        private readonly Dictionary<string, FlowEventAsset> runtimeEvents =
+            new Dictionary<string, FlowEventAsset>(StringComparer.OrdinalIgnoreCase);
         private readonly bool projectStore;
 #if !UNITY_EDITOR
         private bool loadedCatalog;
@@ -77,7 +79,7 @@ namespace WhiteWhale.FlowStudio
             var events = Directory.Exists(EventRoot) ? Directory.GetFiles(EventRoot, "*.event").Select(Path.GetFileName) :
                 Enumerable.Empty<string>();
             if (projectStore && !Application.isEditor)
-                events = events.Concat(Resources.LoadAll<FlowEventAsset>(EventFolder).Select(asset => asset.name + ".event"));
+                events = events.Concat(runtimeEvents.Keys.Select(name => name + ".event"));
             return Directory.GetFiles(Root, "*.flow.json").Select(Path.GetFileName).Concat(events)
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToArray();
         }
@@ -97,7 +99,7 @@ namespace WhiteWhale.FlowStudio
             if (!IsEvent(file)) throw new ArgumentException("请选择 .event 文件。");
             string path = PathFor(file);
             if (File.Exists(path)) return FlowEventPackage.FromJson(File.ReadAllText(path));
-            var asset = projectStore ? Resources.Load<FlowEventAsset>(EventFolder + "/" + Path.GetFileNameWithoutExtension(file)) : null;
+            var asset = projectStore && runtimeEvents.TryGetValue(Path.GetFileNameWithoutExtension(file), out var runtimeAsset) ? runtimeAsset : null;
             if (asset == null) throw new FileNotFoundException("找不到事件文件：" + file);
             Register(asset);
             return asset.Read();
@@ -109,13 +111,21 @@ namespace WhiteWhale.FlowStudio
                 if (entry.asset != null) assets[entry.guid] = entry.asset;
         }
 
+        /// <summary>运行时用的事件由场景显式引用，不再按名字去 Resources 里找。</summary>
+        public void RegisterRuntimeEvents(IEnumerable<FlowEventAsset> events)
+        {
+            if (events == null) return;
+            foreach (var asset in events)
+                if (asset != null) runtimeEvents[asset.name] = asset;
+        }
+
 #if !UNITY_EDITOR
         internal IEnumerable<KeyValuePair<string, UnityEngine.Object>> AvailableAssets()
         {
             if (projectStore && !loadedCatalog)
             {
                 loadedCatalog = true;
-                foreach (var entry in Resources.LoadAll<FlowEventAsset>(EventFolder)) Register(entry);
+                foreach (var entry in runtimeEvents.Values) Register(entry);
             }
             return assets;
         }

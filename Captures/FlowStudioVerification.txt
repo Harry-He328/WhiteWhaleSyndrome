@@ -1,36 +1,42 @@
-PASS main + event references validate
-PASS JSON round trip preserves all nodes, parameters, layout and IDs
-PASS existing file is replaced atomically
-PASS file names cannot escape document directory
-PASS unknown schema versions rejected
-PASS main calls event and waits for sailing distance
-PASS travel spawns the island before waiting for arrival
-PASS arrival advances to dialogue placeholder
-PASS transfer occurs once before independent battle wait
-PASS waiting does not repeat immediate actions
-PASS event victory returns to main success route
-PASS event failure returns to main failure route
-PASS optional non-battle branch returns successfully
-PASS stop cleans simulation state
+PASS startup flow and referenced events validate: 
+PASS event round trip: giant_flock.event
+PASS event dependencies import: giant_flock.event
+PASS event round trip: monkey_island.event
+PASS event dependencies import: monkey_island.event
+PASS event round trip: monkey_island_encounter.event
+PASS event dependencies import: monkey_island_encounter.event
+PASS delay runs with the original snapshot
+PASS delay completes
+PASS stop clears the session
 PASS undo restores document snapshot
 PASS redo restores node identity
-PASS disconnected graph rejected before running
-PASS cycle rejected at connection time
-PASS missing referenced event reported
-PASS event validates with its embedded battle and without a separate battle file
-PASS monkey island validates its waterline, approach region, placement points and room-transfer prefab
-PASS asset inspector exposes only the two explicitly published distances
-PASS saving a graph preserves a newer asset inspector value for an unchanged published field
-PASS replacing the island reports missing placement and approach setup
-PASS all three placement nodes share one editable monkey prefab
-PASS monkey island reaches the authored approach region
-PASS room transfer reaches the combined battle node
-PASS combined battle returns victory to the main flow
-PASS monkey island reaches the authored approach region
-PASS room transfer reaches the combined battle node
-PASS combined battle returns defeat to the main flow
-PASS event round trip preserves the event and embedded battle graphs
-PASS imported event holds direct Unity references to its configured prefabs
-PASS delay waits across advances
-PASS delay and spawn execute from saved schema
-PASS session snapshots definitions before execution
+PASS unconnected node is reported
+PASS two independent repairs while voyage continues
+PASS unrelated target ignored
+PASS right repair accepted
+PASS left repair and voyage remain active
+PASS both repairs complete independently
+PASS retry retains room progress only
+PASS only the named puzzle starts one response despite repeated completion
+PASS sailing binds the player ship and counts horizontal distance
+PASS existing non-ship movement keeps its original meaning
+PASS encounter flow validates
+PASS pieces cannot be used before the encounter appears
+PASS commands run instantly and the flow waits on the piece
+PASS ignoring the encounter replays the event from its start
+PASS the event completes once the piece reports
+PASS pieces declare commands and events in designer words
+PASS pieces are found by name inside the encounter
+PASS a reached counter stays reached for later waits
+PASS unknown commands are rejected
+PASS old speech nodes become dialogue nodes
+PASS a migrated named speaker must be reconnected
+PASS a dialogue without replies has one exit
+PASS each reply is a named exit
+PASS dialogue flow validates: 
+PASS the flow waits on the dialogue
+PASS the chosen reply follows its exit
+PASS a speaking dialogue needs a speaker
+PASS duplicate replies are reported
+PASS speakers from an encounter require the encounter first
+PASS speaker references survive copying

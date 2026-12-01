@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dd1912dbfd0990f4db81c305fa7b09c5, type: 3}
+  m_Name: EffectLibrary
+  m_EditorClassIdentifier: Assembly-CSharp::EffectLibrary
+  muzzleFlash: {fileID: 86473366527248520, guid: b5f8a4087c06b9942bd0d173f619aa23, type: 3}
+  muzzleSmoke: {fileID: 3256654525396539278, guid: f283628a7e82ae54a9a6a064c1b0d3af, type: 3}
+  impactWater: {fileID: 6327457277263684172, guid: b06765fc9ab5de049bc77c833dd909bd, type: 3}
+  impactWood: {fileID: 7036209312796138807, guid: b12d30fd44c395f44b6686800b3d1b79, type: 3}
+  projectileView: {fileID: 8317618460310420917, guid: bfae582174078f048962bbbec901dd8f, type: 3}

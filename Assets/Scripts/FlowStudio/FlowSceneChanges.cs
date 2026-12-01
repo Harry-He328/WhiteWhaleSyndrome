@@ -11,5 +11,6 @@ namespace WhiteWhale.FlowStudio
 
         internal static void Notify(Scene scene) => Changed?.Invoke(scene);
         internal static void Removing(GameObject instance) => ObjectRemoving?.Invoke(instance);
+        //internal static void OnObjectRemoving(GameObject instance) => ObjectRemoving?.Invoke(instance);
     }
 }

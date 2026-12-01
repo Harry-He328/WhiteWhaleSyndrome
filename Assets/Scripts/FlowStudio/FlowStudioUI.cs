@@ -35,15 +35,27 @@ namespace WhiteWhale.FlowStudio
         private Vector2 dragOrigin, nodeOrigin, pointerOrigin, panOrigin, wirePointer;
         private bool panning, paused, paletteMoved;
         private string paletteType;
+        private string simulatedDialogue;
+        private int simulatedLine;
         private SimulationActions simulationActions;
+        private string simulatedItem = "", simulatedTarget = "", simulatedSignal = FlowSignals.ItemUsed;
         private Font uiFont;
         private bool previousRunInBackground;
         private UIDocument uiDocument;
         private const float NodeWidth = 216;
         private const float DataPortY = 128;
-        private const string SpawnResultPort = "spawn-result";
+        // A data wire carries an object reference ("spawn:<id>", "speaker:<id>:<name>") instead of a flow exit.
+        private const string DataWirePrefix = "data:";
         private const string RegionWirePrefix = "range-center:";
-        private static readonly Color DataWireColor = new Color(.77f, .65f, 1f);
+        private const string SpeakerWirePrefix = "speaker-wire:";
+        private bool DraggingData => wirePort?.StartsWith(DataWirePrefix, StringComparison.Ordinal) == true;
+        private string DraggedReference => DraggingData ? wirePort.Substring(DataWirePrefix.Length) : null;
+        // Neutral Unity-dark palette; keep in step with FlowStudio.uss.
+        private static readonly Color DataWireColor = new Color32(0xC3, 0x9B, 0xFF, 0xFF);
+        private static readonly Color FlowWireColor = new Color32(0xB4, 0xBE, 0xC8, 0xFF);
+        private static readonly Color SelectionColor = new Color32(0x44, 0xC0, 0xFF, 0xFF);
+        private static readonly Color GridMinor = new Color32(0xFF, 0xFF, 0xFF, 0x0A);
+        private static readonly Color GridMajor = new Color32(0xFF, 0xFF, 0xFF, 0x16);
 
         private void OnEnable()
         {
@@ -115,63 +127,72 @@ namespace WhiteWhale.FlowStudio
 
         private void BuildShell()
         {
-            var header = Box("header row"); root.Add(header);
-            header.Add(Text("W", "logo"));
-            var brand = Box("brand"); brand.Add(Text("流程工作台", "brand-title")); brand.Add(Text("WHITE WHALE / FLOW STUDIO", "eyebrow")); header.Add(brand);
-            var spacer = Box(); spacer.style.flexGrow = 1; header.Add(spacer);
-            header.Add(Button("游戏入口", () => Guard(() =>
+            // One compact toolbar, grouped like Unity's: brand | file | edit | view ... entry | simulate.
+            var toolbar = Box("toolbar row"); root.Add(toolbar);
+            var brand = Box("brand row"); toolbar.Add(brand);
+            brand.Add(Text("W", "logo"));
+            brand.Add(Text("Flow Studio", "brand-title"));
+            Button Tool(string text, Action action, string tooltip, string classes = null)
+            {
+                var button = Button(text, action, "tool" + (classes == null ? "" : " " + classes));
+                button.tooltip = tooltip;
+                return button;
+            }
+            VisualElement Group() { var group = Box("tool-group row"); toolbar.Add(group); return group; }
+            var file = Group();
+            file.Add(Tool("＋ 新建整体流程", () => NewDocument("main"), "新建一张整体流程，安排各事件出现的顺序"));
+            file.Add(Tool("＋ 新建事件", () => NewDocument("event"), "新建一个事件流程"));
+            file.Add(Tool("打开", OpenLibrary, "打开文件目录中的整体流程或事件"));
+            saveButton = Tool("保存", () => SaveCurrent(), "保存当前文件（Ctrl+S）"); file.Add(saveButton);
+            file.Add(Tool("另存为", () => SaveAs(), "另存为新文件"));
+            var edit = Group();
+            undoButton = Tool("撤销", Undo, "撤销（Ctrl+Z）"); redoButton = Tool("重做", Redo, "重做（Ctrl+Y）");
+            edit.Add(undoButton); edit.Add(redoButton);
+            var view = Group();
+            addEventButton = Tool("添加事件", OpenEventLibrary, "在整体流程里加入一个「执行事件」节点");
+            view.Add(addEventButton);
+            view.Add(Tool("检查", ValidateDocument, "列出需要修正的问题，点击问题可定位节点"));
+            view.Add(Tool("适应画布", FitGraph, "缩放画布以显示全部节点"));
+            toolbar.Add(Box("grow"));
+            var entry = Group();
+            entry.Add(Tool("游戏入口", () => Guard(() =>
             {
                 if (Files.StartupFile == null) Notice("尚未设置游戏入口。");
                 else OpenDocument(Files.StartupFile);
-            }), "quiet"));
-            header.Add(Text("事件制作", "mode-badge"));
-
-            var toolbar = Box("toolbar row"); root.Add(toolbar);
-            toolbar.Add(Button("＋ 新建整体流程", () => NewDocument("main")));
-            toolbar.Add(Button("＋ 新建事件", () => NewDocument("event")));
-            toolbar.Add(Button("打开", OpenLibrary));
-            addEventButton = Button("添加事件", OpenEventLibrary);
-            toolbar.Add(addEventButton);
-            saveButton = Button("保存", () => SaveCurrent()); toolbar.Add(saveButton);
-            toolbar.Add(Button("另存为", () => SaveAs()));
-            startupButton = Button("设为游戏入口", SetStartupFlow);
-            toolbar.Add(startupButton);
-            toolbar.Add(Box("separator"));
-            undoButton = Button("撤销", Undo); redoButton = Button("重做", Redo);
-            toolbar.Add(undoButton); toolbar.Add(redoButton);
-            toolbar.Add(Button("检查", ValidateDocument));
-            toolbar.Add(Button("适应画布", FitGraph));
-            var grow = Box(); grow.style.flexGrow = 1; toolbar.Add(grow);
-            simulateButton = Button("▶ 开始模拟", StartSimulation, "primary"); toolbar.Add(simulateButton);
+            }), "打开游戏启动时运行的整体流程"));
+            startupButton = Tool("设为游戏入口", SetStartupFlow, "把当前整体流程设为游戏启动时运行的流程");
+            entry.Add(startupButton);
+            simulateButton = Tool("▶ 开始模拟", StartSimulation, "按节点顺序预演当前流程，不会生成物件或启动海战", "primary");
+            toolbar.Add(simulateButton);
 
             var body = Box("body row"); root.Add(body);
             var left = Box("palette-panel"); body.Add(left);
-            left.Add(Text("节点库", "panel-title")); left.Add(Text("拖到画布，也可点击添加", "muted"));
-            var paletteScroll = new ScrollView(); paletteScroll.style.flexGrow = 1; left.Add(paletteScroll);
+            left.Add(Text("节点库", "panel-title"));
             var search = new TextField { name = "node-search", tooltip = "按节点名称或类别搜索" };
             search.AddToClassList("node-search"); search.textEdition.placeholder = "搜索节点…";
-            left.Insert(2, search);
+            left.Add(search);
             search.RegisterValueChangedCallback(evt => { nodeSearch = evt.newValue; BuildPalette(); });
+            var paletteScroll = new ScrollView(); paletteScroll.AddToClassList("palette-scroll"); paletteScroll.style.flexGrow = 1; left.Add(paletteScroll);
+            left.Add(Text("拖到画布，或点击添加到画布中央", "panel-hint"));
             palette = paletteScroll;
             var center = Box("center"); body.Add(center);
             var docbar = Box("docbar row"); center.Add(docbar);
             kindLabel = Text("事件流程", "kind-badge"); docbar.Add(kindLabel);
             titleLabel = Text("", "document-title"); docbar.Add(titleLabel);
+            fileLabel = Text("", "file-line"); docbar.Add(fileLabel);
             docbar.Add(Box("grow"));
-            zoomLabel = Text("100%", "muted"); docbar.Add(zoomLabel);
-            fileLabel = Text("", "file-line"); center.Add(fileLabel);
-            BuildSelectionBar(center);
+            zoomLabel = Text("100%", "zoom-label"); docbar.Add(zoomLabel);
             canvas = Box("canvas"); canvas.name = "graph-canvas"; center.Add(canvas);
             grid = Box("fill"); grid.pickingMode = PickingMode.Ignore; grid.generateVisualContent += DrawGrid; canvas.Add(grid);
             wires = Box("fill"); wires.pickingMode = PickingMode.Ignore; wires.generateVisualContent += DrawWires; canvas.Add(wires);
             world = Box("world"); world.pickingMode = PickingMode.Ignore; canvas.Add(world);
             marquee = Box("selection-marquee"); marquee.pickingMode = PickingMode.Ignore; marquee.style.display = DisplayStyle.None; canvas.Add(marquee);
+            BuildSelectionBar(canvas);
             canvas.RegisterCallback<PointerDownEvent>(CanvasDown);
             canvas.RegisterCallback<PointerMoveEvent>(CanvasMove);
             canvas.RegisterCallback<PointerUpEvent>(CanvasUp);
             canvas.RegisterCallback<WheelEvent>(CanvasWheel);
             canvas.RegisterCallback<GeometryChangedEvent>(_ => { grid.MarkDirtyRepaint(); wires.MarkDirtyRepaint(); });
-            var hint = Text("左键框选 · Shift 多选 · 中键 / 右键拖动平移 · 右键菜单 · Delete 删除 · Ctrl+C / V 复制粘贴", "canvas-hint"); center.Add(hint);
 
             var right = Box("inspector-panel"); body.Add(right);
             right.Add(Text("节点设置", "panel-title"));
@@ -182,7 +203,7 @@ namespace WhiteWhale.FlowStudio
             simulationPane.style.display = DisplayStyle.None;
             var footer = Box("footer row"); root.Add(footer);
             statusLabel = Text("就绪", "status"); footer.Add(statusLabel); footer.Add(Box("grow"));
-            footer.Add(Text("流程模拟仅预览节点顺序。", "muted"));
+            footer.Add(Text("左键框选 · Shift 多选 · 中键/右键拖动平移 · 滚轮缩放 · 右键菜单 · Delete 删除 · Ctrl+C/V 复制粘贴", "canvas-hint"));
             overlay = Box("modal-overlay fill"); overlay.style.display = DisplayStyle.None; root.Add(overlay);
             overlay.RegisterCallback<PointerDownEvent>(evt => evt.StopPropagation());
             root.RegisterCallback<PointerDownEvent>(evt =>
@@ -196,11 +217,13 @@ namespace WhiteWhale.FlowStudio
         private void BuildPalette()
         {
             palette.Clear(); string group = null;
-            foreach (NodeSpec spec in NodeCatalog.All.Where(s => s.Allowed(Document.kind) &&
+            var advanced = new Foldout { text = "更多通用节点", value = !string.IsNullOrWhiteSpace(nodeSearch) };
+            foreach (NodeSpec spec in NodeCatalog.Creation.Where(s => s.Allowed(Document.kind) &&
                 (string.IsNullOrWhiteSpace(nodeSearch) ||
                  (s.label + " " + s.group + " " + s.description).IndexOf(nodeSearch, StringComparison.OrdinalIgnoreCase) >= 0)))
             {
-                if (group != spec.group) { group = spec.group; palette.Add(Text(group, "group-label")); }
+                bool isAdvanced = NodeCatalog.Advanced(spec);
+                if (!isAdvanced && group != spec.group) { group = spec.group; palette.Add(Text(group, "group-label")); }
                 var row = Box("palette-node row"); row.name = "palette-" + spec.type;
                 var dot = Box("node-dot"); dot.style.backgroundColor = spec.color; row.Add(dot);
                 row.Add(Text(spec.label)); row.tooltip = spec.description;
@@ -235,8 +258,9 @@ namespace WhiteWhale.FlowStudio
                     if (paletteType != spec.type) return;
                     ghost?.RemoveFromHierarchy(); ghost = null; paletteType = null;
                 });
-                palette.Add(row);
+                if (isAdvanced) advanced.Add(row); else palette.Add(row);
             }
+            if (advanced.contentContainer.childCount != 0) palette.Add(advanced);
             if (Document.kind == "event")
                 foreach (var action in actionLibrary.Values.Where(item => item.Matches(nodeSearch)).OrderBy(item => item.Label))
                 {
@@ -254,9 +278,32 @@ namespace WhiteWhale.FlowStudio
         private static Vector2 InputPoint(StudioNode node) => node.Position + new Vector2(0, 65);
         private static Vector2 OutputPoint(StudioNode node, int index) => node.Position + new Vector2(NodeWidth, 103 + index * 25);
         private static Vector2 DataInputPoint(StudioNode node) => node.Position + new Vector2(0, DataPortY);
-        private static Vector2 DataOutputPoint(StudioNode node) => node.Position + new Vector2(NodeWidth, DataPortY);
-        private static float NodeHeight(StudioNode node) => 112 + Math.Max(1, NodeCatalog.Get(node.type)?.ports.Length ?? 0) * 25 +
-            (node.SpawnsObject || node.type == "wait_region" ? 25 : 0);
+        private static int FlowPortCount(StudioNode node) => Math.Max(1, NodeCatalog.For(node)?.ports.Length ?? 0);
+        private static Vector2 DataOutputPoint(StudioNode node, int index) =>
+            node.Position + new Vector2(NodeWidth, 103 + (FlowPortCount(node) + index) * 25);
+        private float NodeHeight(StudioNode node) => 112 + (FlowPortCount(node) + DataOutputs(node).Count()) * 25 +
+            (DataInputLabel(node) != null ? 25 : 0);
+
+        /// <summary>Objects a node hands to later nodes through a data wire.</summary>
+        private IEnumerable<(string reference, string label)> DataOutputs(StudioNode node)
+        {
+            if (node.SpawnsObject) yield return (NodeParameters.SpawnOutput(node.id), "生成结果");
+            if (node.type == NodeCatalog.EncounterAppear && Files.ResolveAsset(node.parameters.prefabGuid) is GameObject prefab)
+                foreach (string name in WhiteWhale.Dialogue.SpeakerPoint.In(prefab).Select(point => point.SpeakerName).Distinct())
+                    yield return (NodeParameters.SpeakerOutput(node.id, name), "说话点 · " + name);
+        }
+
+        private static string DataInputLabel(StudioNode node) =>
+            node.type == "wait_region" ? "范围中心" : node.type == NodeCatalog.Dialogue && !node.parameters.narration ? "说话者" : null;
+
+        private static bool AcceptsData(StudioNode node, string reference) =>
+            node.type == "wait_region" ? NodeParameters.IsSpawnOutput(reference) :
+            node.type == NodeCatalog.Dialogue && !node.parameters.narration &&
+            (NodeParameters.IsSpawnOutput(reference) || NodeParameters.IsSpeakerOutput(reference));
+
+        private string DataSourceNode(string reference) =>
+            NodeParameters.IsSpawnOutput(reference) ? NodeParameters.SpawnNodeId(reference) :
+            NodeParameters.IsSpeakerOutput(reference) ? NodeParameters.SpeakerNodeId(reference) : null;
 
         private void BuildGraph()
         {
@@ -264,12 +311,13 @@ namespace WhiteWhale.FlowStudio
             renderedDocument = doc.id; world.Clear(); cards.Clear(); summaries.Clear();
             foreach (StudioNode node in doc.nodes)
             {
-                NodeSpec spec = NodeCatalog.Get(node.type);
+                NodeSpec spec = NodeCatalog.For(node);
                 if (spec == null) continue;
                 var card = Box("graph-node"); card.name = "node-" + node.id; card.userData = node.id;
                 card.style.left = node.x; card.style.top = node.y; card.style.width = NodeWidth;
                 card.style.height = NodeHeight(node);
-                card.style.borderTopColor = spec.color; world.Add(card); cards[node.id] = card;
+                world.Add(card); cards[node.id] = card;
+                var accent = Box("node-accent"); accent.style.backgroundColor = spec.color; accent.pickingMode = PickingMode.Ignore; card.Add(accent);
                 var heading = Box("node-heading row"); card.Add(heading);
                 var dot = Box("node-dot"); dot.style.backgroundColor = spec.color; heading.Add(dot);
                 var name = Text(node.Name, "node-name"); name.name = "node-title"; heading.Add(name);
@@ -282,7 +330,7 @@ namespace WhiteWhale.FlowStudio
                     var input = Box("port input-port"); input.name = "input-" + node.id; input.style.top = 58; card.Add(input);
                     input.RegisterCallback<PointerDownEvent>(evt =>
                     {
-                        if (wireFrom != null && wirePort != SpawnResultPort) Try(() => FinishWire(node.id));
+                        if (wireFrom != null && !DraggingData) Try(() => FinishWire(node.id));
                         else SelectNode(node.id);
                         evt.StopPropagation();
                     });
@@ -346,29 +394,42 @@ namespace WhiteWhale.FlowStudio
 
         private void BuildDataPort(VisualElement card, StudioNode node)
         {
-            bool output = node.SpawnsObject;
-            if (!output && node.type != "wait_region") return;
+            int index = 0;
+            foreach (var (reference, caption) in DataOutputs(node).ToArray())
+            {
+                float top = 103 + (FlowPortCount(node) + index++) * 25;
+                var label = Text(caption, "output-label object-output-label");
+                label.style.top = top - 10;
+                var port = Box("port output-port object-port");
+                port.style.top = top - 7;
+                port.name = (NodeParameters.IsSpawnOutput(reference) ? "spawn-result-" : "speaker-point-") + node.id +
+                    (NodeParameters.IsSpeakerOutput(reference) ? "-" + NodeParameters.SpeakerName(reference) : "");
+                port.tooltip = NodeParameters.IsSpawnOutput(reference)
+                    ? "拖到「等待进入范围」的「范围中心」，或「对话」的「说话者」"
+                    : "拖到「对话」的「说话者」，气泡会出现在这个说话点上";
+                port.RegisterCallback<PointerDownEvent>(evt => BeginWire(evt, node.id, DataWirePrefix + reference));
+                card.Add(label);
+                card.Add(port);
+            }
 
-            string caption = output ? "生成结果" : "范围中心";
-            var label = Text(caption, output ? "output-label object-output-label" : "object-input-label");
-            label.style.top = DataPortY - 10;
-            var port = Box(output ? "port output-port object-port" : "port input-port object-port");
-            port.style.top = DataPortY - 7;
-            port.name = (output ? "spawn-result-" : "range-center-") + node.id;
-            port.tooltip = output ? "拖到「等待进入范围」的「范围中心」" : "接收「生成物件」的「生成结果」";
-            port.RegisterCallback<PointerDownEvent>(evt =>
+            string input = DataInputLabel(node);
+            if (input == null) return;
+            var inputLabel = Text(input, "object-input-label");
+            inputLabel.style.top = DataPortY - 10;
+            var inputPort = Box("port input-port object-port");
+            inputPort.style.top = DataPortY - 7;
+            inputPort.name = (node.type == "wait_region" ? "range-center-" : "speaker-input-") + node.id;
+            inputPort.tooltip = node.type == "wait_region" ? "接收「生成物件」的「生成结果」"
+                : "接收「放出遭遇」的说话点，或「生成物件」的「生成结果」";
+            inputPort.RegisterCallback<PointerDownEvent>(evt =>
             {
                 if (Simulation != null || evt.button != 0) return;
-                if (output) BeginWire(evt, node.id, SpawnResultPort);
-                else
-                {
-                    if (wireFrom != null && wirePort == SpawnResultPort) Try(() => FinishWire(node.id));
-                    else SelectNode(node.id);
-                    evt.StopPropagation();
-                }
+                if (wireFrom != null && DraggingData) Try(() => FinishWire(node.id));
+                else SelectNode(node.id);
+                evt.StopPropagation();
             });
-            card.Add(label);
-            card.Add(port);
+            card.Add(inputLabel);
+            card.Add(inputPort);
         }
 
         private void BeginWire(PointerDownEvent evt, string nodeId, string port)
@@ -380,7 +441,8 @@ namespace WhiteWhale.FlowStudio
             canvas.CapturePointer(evt.pointerId);
             wires.MarkDirtyRepaint();
             evt.StopPropagation();
-            Notice(port == SpawnResultPort ? "拖到「范围中心」。按 Esc 取消。" :
+            Notice(DraggingData ? (NodeParameters.IsSpeakerOutput(DraggedReference)
+                    ? "拖到「对话」的「说话者」。按 Esc 取消。" : "拖到「范围中心」或「说话者」。按 Esc 取消。") :
                 "选择或拖到目标节点的执行入口。按 Esc 取消。");
         }
 
@@ -434,12 +496,12 @@ namespace WhiteWhale.FlowStudio
 
         private StudioNode WireTargetAt(Vector2 point)
         {
-            bool dataWire = wirePort == SpawnResultPort;
+            bool dataWire = DraggingData;
             float nearest = 18 * 18;
             StudioNode target = null;
             foreach (var node in VisibleDocument.nodes)
             {
-                if (node == null || (dataWire ? node.type != "wait_region" : node.type == "start" || node.type == "on_signal"))
+                if (node == null || (dataWire ? !AcceptsData(node, DraggedReference) : node.type == "start" || node.type == "on_signal"))
                     continue;
                 float distance = (ToCanvas(dataWire ? DataInputPoint(node) : InputPoint(node)) - point).sqrMagnitude;
                 if (distance >= nearest) continue;
@@ -462,8 +524,15 @@ namespace WhiteWhale.FlowStudio
         {
             if (VisibleDocument == null) return;
             Painter2D painter = context.painter2D;
-            painter.strokeColor = new Color(.19f, .23f, .28f, .44f); painter.lineWidth = 1;
-            float spacing = 32 * VisibleDocument.zoom;
+            // Two layers like Shader Graph: faint cells, and a stronger line every fourth cell.
+            float spacing = 24 * VisibleDocument.zoom;
+            if (spacing >= 9) StrokeGrid(painter, spacing, GridMinor, 1);
+            StrokeGrid(painter, spacing * 4, GridMajor, 1);
+        }
+
+        private void StrokeGrid(Painter2D painter, float spacing, Color color, float width)
+        {
+            painter.strokeColor = color; painter.lineWidth = width;
             float ox = (Pan.x % spacing + spacing) % spacing, oy = (Pan.y % spacing + spacing) % spacing;
             painter.BeginPath();
             for (float x = ox; x < canvas.contentRect.width; x += spacing) { painter.MoveTo(new Vector2(x, 0)); painter.LineTo(new Vector2(x, canvas.contentRect.height)); }
@@ -476,16 +545,16 @@ namespace WhiteWhale.FlowStudio
             Painter2D painter = context.painter2D;
             foreach (var (id, from, to, dataWire) in GraphWires())
             {
-                Color color = id == selectedEdge ? new Color(1, .82f, .4f) :
-                    dataWire ? DataWireColor : new Color(.43f, .65f, .7f);
-                Stroke(painter, ToCanvas(from), ToCanvas(to), color, id == selectedEdge ? 4 : 2.2f);
+                Color color = id == selectedEdge ? SelectionColor : dataWire ? DataWireColor : FlowWireColor;
+                Stroke(painter, ToCanvas(from), ToCanvas(to), color, id == selectedEdge ? 3.5f : 2f);
             }
             if (wireFrom != null && VisibleDocument.Find(wireFrom) is StudioNode source)
             {
-                bool dataWire = wirePort == SpawnResultPort;
-                Vector2 start = dataWire ? DataOutputPoint(source) :
-                    OutputPoint(source, Array.IndexOf(NodeCatalog.Get(source.type).ports, wirePort));
-                Stroke(painter, ToCanvas(start), wirePointer, dataWire ? DataWireColor : new Color(.98f, .8f, .4f), 3);
+                bool dataWire = DraggingData;
+                string dragged = DraggedReference;
+                Vector2 start = dataWire ? DataOutputPoint(source, Math.Max(0, DataOutputs(source).Select(o => o.reference).ToList().IndexOf(dragged))) :
+                    OutputPoint(source, Array.IndexOf(NodeCatalog.For(source).ports, wirePort));
+                Stroke(painter, ToCanvas(start), wirePointer, dataWire ? DataWireColor : SelectionColor, 2.5f);
             }
         }
 
@@ -495,7 +564,7 @@ namespace WhiteWhale.FlowStudio
             {
                 var source = VisibleDocument.Find(edge.from);
                 var destination = VisibleDocument.Find(edge.to);
-                var spec = source == null ? null : NodeCatalog.Get(source.type);
+                var spec = source == null ? null : NodeCatalog.For(source);
                 if (spec == null || destination == null) continue;
                 int port = Array.IndexOf(spec.ports, edge.port);
                 if (port >= 0) yield return (edge.id, OutputPoint(source, port), InputPoint(destination), false);
@@ -506,7 +575,17 @@ namespace WhiteWhale.FlowStudio
             {
                 var source = VisibleDocument.Find(NodeParameters.SpawnNodeId(destination.parameters.target));
                 if (source?.SpawnsObject == true)
-                    yield return (RegionWirePrefix + destination.id, DataOutputPoint(source), DataInputPoint(destination), true);
+                    yield return (RegionWirePrefix + destination.id, DataOutputPoint(source, 0), DataInputPoint(destination), true);
+            }
+
+            foreach (var destination in VisibleDocument.nodes.Where(node => node.type == NodeCatalog.Dialogue && !node.parameters.narration))
+            {
+                string reference = destination.parameters.Speaker;
+                var source = VisibleDocument.Find(DataSourceNode(reference));
+                if (source == null) continue;
+                int index = DataOutputs(source).Select(output => output.reference).ToList().IndexOf(reference);
+                if (index >= 0)
+                    yield return (SpeakerWirePrefix + destination.id, DataOutputPoint(source, index), DataInputPoint(destination), true);
             }
         }
         private static void Stroke(Painter2D painter, Vector2 from, Vector2 to, Color color, float width)
@@ -558,6 +637,7 @@ namespace WhiteWhale.FlowStudio
             {
                 node = Document.Add("run_action", position);
                 node.parameters.actionGuid = action.Key;
+                node.parameters.resultPorts = (Files.ResolveAsset(action.Key) as FlowAction)?.ResultPorts;
             });
             BuildGraph();
             SelectNode(node.id);
@@ -565,9 +645,9 @@ namespace WhiteWhale.FlowStudio
 
         private void ChooseNextStep(StudioNode source, string port, string label, StudioEdge previous)
         {
-            var options = NodeCatalog.All.Where(spec => spec.Allowed(Document.kind) && spec.type != "start" &&
-                    spec.type != "on_signal" && (previous == null || spec.ports.Length != 0))
-                .Select(spec => new PickerOption("new:" + spec.type, spec.label, "添加 · " + spec.group, spec.description)).ToList();
+            var options = NodeCatalog.Creation.Where(spec => spec.Allowed(Document.kind) && spec.operation != "start" &&
+                    spec.operation != "on_signal" && (previous == null || spec.ports.Length != 0))
+                .Select(spec => new PickerOption("new:" + spec.type, spec.label, NodeCatalog.Advanced(spec) ? "更多通用节点" : "添加 · " + spec.group, spec.description)).ToList();
             if (Document.kind == "event")
                 options.AddRange(actionLibrary.Values.Select(action => new PickerOption("action:" + action.Key,
                     action.Label, "添加 · 玩法", action.Detail)));
@@ -586,7 +666,7 @@ namespace WhiteWhale.FlowStudio
                     {
                         var destination = Document.Find(previous?.to);
                         Vector2 position = source.Position + new Vector2(NodeWidth + 80, 0);
-                        int portIndex = Array.IndexOf(NodeCatalog.Get(source.type).ports, port);
+                        int portIndex = Array.IndexOf(NodeCatalog.For(source).ports, port);
                         if (portIndex > 0) position.y += portIndex * 200;
                         if (destination != null && (destination.Position - position).sqrMagnitude < 35000)
                             destination.Position += new Vector2(NodeWidth + 80, 0);
@@ -598,10 +678,11 @@ namespace WhiteWhale.FlowStudio
                         {
                             var action = actionLibrary[key.Substring("action:".Length)];
                             added.parameters.actionGuid = action.Key;
+                            added.parameters.resultPorts = (Files.ResolveAsset(action.Key) as FlowAction)?.ResultPorts;
                         }
                         Document.Connect(source.id, port, added.id);
                         if (destination != null)
-                            foreach (string next in NodeCatalog.Get(added.type).ports)
+                            foreach (string next in NodeCatalog.For(added).ports)
                                 Document.Connect(added.id, next, destination.id);
                     });
                     BuildGraph();
@@ -613,11 +694,24 @@ namespace WhiteWhale.FlowStudio
         { if (Simulation != null) return; Edit(() => Document.Connect(from, port, to)); wires.MarkDirtyRepaint(); BuildInspector(); }
         private void FinishWire(string to)
         {
-            if (wirePort == SpawnResultPort)
+            if (DraggingData)
             {
-                Edit(() => Document.ConnectRegionCenter(wireFrom, to));
-                SelectNode(to);
-                Notice("范围中心已连接。");
+                string reference = DraggedReference;
+                var target = Document.Find(to);
+                if (target?.type == NodeCatalog.Dialogue)
+                {
+                    if (!AcceptsData(target, reference)) throw new InvalidOperationException("这个对话设为了旁白，不需要说话者。");
+                    Edit(() => target.parameters.speakers = new List<string> { reference });
+                    SelectNode(to);
+                    Notice("说话者已连接：" + ReferenceLabel(reference));
+                }
+                else
+                {
+                    if (!NodeParameters.IsSpawnOutput(reference)) throw new InvalidOperationException("说话点只能连到「对话」的「说话者」。");
+                    Edit(() => Document.ConnectRegionCenter(wireFrom, to));
+                    SelectNode(to);
+                    Notice("范围中心已连接。");
+                }
             }
             else
             {
@@ -646,8 +740,9 @@ namespace WhiteWhale.FlowStudio
             foreach (StudioNode node in VisibleDocument.nodes)
             {
                 if (summaries.TryGetValue(node.id, out Label summary)) summary.text = NodeCatalog.Summary(VisibleDocument, node, ReferenceLabel, AssetLabel);
-                if (node.type == "choice" && cards.TryGetValue(node.id, out VisualElement card))
-                    for (int i = 0; i < 2; i++) card.Q<Label>("route-label-" + i).text = RouteLabel(node, i);
+                if ((node.type == "choice" || node.type == NodeCatalog.Dialogue) && cards.TryGetValue(node.id, out VisualElement card))
+                    for (int i = 0; i < NodeCatalog.For(node).ports.Length; i++)
+                        if (card.Q<Label>("route-label-" + i) is Label route) route.text = RouteLabel(node, i);
             }
         }
         public void Undo()
@@ -667,6 +762,9 @@ namespace WhiteWhale.FlowStudio
                                  NodeParameters.IsSpawnOutput(node.parameters.target) &&
                                  selection.Contains(NodeParameters.SpawnNodeId(node.parameters.target))))
                         ClearRegionCenter(node);
+                    foreach (var node in Document.nodes.Where(node => node.type == NodeCatalog.Dialogue &&
+                                 selection.Contains(DataSourceNode(node.parameters.Speaker) ?? "")))
+                        node.parameters.speakers.Clear();
                     if (selection.Contains(Document.entry)) Document.entry = null;
                 }
                 else if (selectedEdge.StartsWith(RegionWirePrefix, StringComparison.Ordinal))
@@ -674,6 +772,8 @@ namespace WhiteWhale.FlowStudio
                     var target = Document.Find(selectedEdge.Substring(RegionWirePrefix.Length));
                     if (target != null) ClearRegionCenter(target);
                 }
+                else if (selectedEdge.StartsWith(SpeakerWirePrefix, StringComparison.Ordinal))
+                    Document.Find(selectedEdge.Substring(SpeakerWirePrefix.Length))?.parameters.speakers.Clear();
                 else Document.edges.RemoveAll(e => e.id == selectedEdge);
             });
             int count = selection.Count; ClearSelection(); CloseContextMenu(); BuildGraph(); BuildInspector(); RefreshMeta();
@@ -744,8 +844,11 @@ namespace WhiteWhale.FlowStudio
             {
                 if (selectedEdge != null)
                 {
-                    bool dataWire = selectedEdge.StartsWith(RegionWirePrefix, StringComparison.Ordinal);
-                    inspector.Add(Text(dataWire ? "生成结果 → 范围中心" : "已选择连线", "inspector-title"));
+                    bool regionWire = selectedEdge.StartsWith(RegionWirePrefix, StringComparison.Ordinal);
+                    bool speakerWire = selectedEdge.StartsWith(SpeakerWirePrefix, StringComparison.Ordinal);
+                    inspector.Add(Text(regionWire ? "生成结果 → 范围中心" : speakerWire ? "说话者 → 对话" : "已选择连线", "inspector-title"));
+                    if (speakerWire && VisibleDocument.Find(selectedEdge.Substring(SpeakerWirePrefix.Length)) is StudioNode listener)
+                        inspector.Add(Text("说话者：" + ReferenceLabel(listener.parameters.Speaker), "muted wrap"));
                     if (Simulation == null) inspector.Add(Button("断开连线", DeleteSelection, "danger"));
                 }
                 else
@@ -763,7 +866,7 @@ namespace WhiteWhale.FlowStudio
                 }
                 return;
             }
-            NodeSpec spec = NodeCatalog.Get(node.type);
+            NodeSpec spec = NodeCatalog.For(node);
             inspector.Add(Text(spec.label, "inspector-title")); inspector.Add(Text(spec.description, "muted wrap"));
             var fields = Box("parameter-fields"); inspector.Add(fields);
             BuildNodeFields(fields, node);
@@ -809,7 +912,7 @@ namespace WhiteWhale.FlowStudio
 
         private string RouteLabel(StudioNode node, int index)
         {
-            var spec = NodeCatalog.Get(node.type);
+            var spec = NodeCatalog.For(node);
             if (node.type == "choice")
             {
                 string option = index == 0 ? node.parameters.firstChoice : node.parameters.secondChoice;
@@ -859,17 +962,32 @@ namespace WhiteWhale.FlowStudio
             }
         }
 
-        private void BuildEventPicker(VisualElement fields, NodeParameters p)
+        private void BuildEventPicker(VisualElement fields, StudioNode node)
         {
+            var p = node.parameters;
             var titles = SavedEvents().ToDictionary(entry => entry.file, entry => entry.title + "  /  " + entry.file);
             titles[""] = "选择事件";
             string current = p.eventFile ?? "";
             if (!titles.ContainsKey(current)) titles.Add(current, current);
             var picker = new DropdownField("事件", titles.Keys.ToList(), current, file => titles[file], file => titles[file]);
-            picker.RegisterValueChangedCallback(evt => { Edit(() => p.eventFile = evt.newValue); BuildInspector(); });
+            picker.RegisterValueChangedCallback(evt => Try(() =>
+            {
+                var ports = node.type == "call_event" && !string.IsNullOrEmpty(evt.newValue) ? EventPorts(evt.newValue) : null;
+                Edit(() => { p.eventFile = evt.newValue; if (node.type == "call_event") SetResultPorts(node, ports); });
+                RefreshAll();
+            }));
             fields.Add(picker);
             if (!string.IsNullOrEmpty(current))
                 inspector.Add(Button("打开事件", () => Guard(() => OpenDocument(current))));
+        }
+
+        private string[] EventPorts(string file) => LoadEditorGraph(file).nodes.Where(n => n.type == "end")
+            .Select(NodeCatalog.EndPort).Distinct().ToArray();
+
+        private void SetResultPorts(StudioNode node, string[] ports)
+        {
+            node.parameters.resultPorts = ports;
+            Document.edges.RemoveAll(edge => edge.from == node.id && !NodeCatalog.For(node).ports.Contains(edge.port));
         }
 
         private IEnumerable<(string file, string title)> SavedEvents()
@@ -1188,35 +1306,101 @@ namespace WhiteWhale.FlowStudio
             StudioNode node = Simulation.CurrentNode;
             if (Simulation.Status == SessionStatus.Running && node != null)
             {
+                var inject = new Foldout { text = "模拟世界交互" };
+                simulationPane.Add(inject);
+                var signals = FlowSignals.Options.ToDictionary(s => s.key, s => s.label);
+                var kinds = new DropdownField("信号", signals.Keys.ToList(), simulatedSignal, key => signals[key], key => signals[key]);
+                kinds.RegisterValueChangedCallback(evt => simulatedSignal = evt.newValue);
+                inject.Add(kinds);
+                void Participant(string label, string selected, Action<string> set)
+                {
+                    var options = ReferenceOptions(node).GroupBy(r => r.key).ToDictionary(g => g.Key, g => g.First().name);
+                    options[""] = "未指定";
+                    if (!options.ContainsKey(selected)) options[selected] = selected;
+                    var picker = new DropdownField(label, options.Keys.ToList(), selected, key => options[key], key => options[key]);
+                    picker.RegisterValueChangedCallback(evt => set(evt.newValue));
+                    inject.Add(picker);
+                }
+                Participant("本次物件", simulatedItem, key => simulatedItem = key);
+                Participant("接收方", simulatedTarget, key => simulatedTarget = key);
+                inject.Add(Button("发送模拟信号", () => {
+                    Simulation.ReceiveSignal(simulatedSignal, simulatedItem: simulatedItem, simulatedTarget: simulatedTarget);
+                    Simulation.Advance(0); BuildSimulationPane();
+                }));
+                foreach (var response in Simulation.RunningSessions().Skip(1))
+                {
+                    var pending = response.CurrentNode;
+                    simulationPane.Add(Text(response.Breadcrumb + " · " + pending.Name, "wrap"));
+                    var pendingSpec = NodeCatalog.For(pending);
+                    foreach (var port in pendingSpec.ports)
+                        simulationPane.Add(Button(pending.type == NodeCatalog.Dialogue
+                            ? pendingSpec.portLabels[Array.IndexOf(pendingSpec.ports, port)] : NodeCatalog.PortLabel(port), () =>
+                        {
+                            response.Advance(0, 1);
+                            if (response.CurrentNode == pending) ((SimulationActions)response.Actions).Resolve(port);
+                            Simulation.Advance(0); BuildSimulationPane();
+                        }));
+                }
+                if (Simulation.EncounterActive)
+                    simulationPane.Add(Button("模拟玩家未理会就驶远（遭遇重新出现）", () =>
+                    { Simulation.RefreshEncounter(); BuildSimulationPane(); }));
                 switch (node.type)
                 {
+                    case NodeCatalog.WaitPiece:
+                        simulationPane.Add(Button("模拟：" + node.parameters.piece + " " + node.parameters.pieceAction,
+                            () => Resolve("next"), "primary")); break;
                     case "wait_near": simulationPane.Add(Button("满足距离条件", () => Resolve("next"), "primary")); break;
                     case "wait_region": simulationPane.Add(Button("进入范围", () => Resolve("next"), "primary")); break;
-                    case "wait_travel": simulationPane.Add(Button("完成移动", () => Resolve("next"), "primary")); break;
+                    case "wait_travel": simulationPane.Add(Button(node.authoringType == "sail"
+                        ? $"模拟已航行 {node.parameters.travelDistance:0.##} 米" : "完成移动", () => Resolve("next"), "primary")); break;
                     case "wait_signal":
                         simulationPane.Add(Button("模拟操作 · " + FlowSignals.Label(node.parameters.signal), () =>
                         {
                             Simulation.Advance(0, 1);
-                            if (Simulation.ReceiveSignal(node.parameters.signal)) Simulation.Advance(0);
+                            if (Simulation.ReceiveSignal(node.parameters.signal, simulatedItem: node.parameters.item,
+                                simulatedTarget: node.parameters.target)) Simulation.Advance(0);
                         }, "primary"));
                         break;
                     case "wait_confirmation":
                         simulationPane.Add(Text(node.parameters.note, "prompt-preview wrap"));
                         simulationPane.Add(Button("确认提示", () => Resolve("next"), "primary"));
                         break;
+                    case NodeCatalog.Dialogue:
+                        var lines = node.parameters.lines ?? new List<DialogueLine>();
+                        string key = Simulation.CurrentDocument.id + "/" + node.id;
+                        if (simulatedDialogue != key) { simulatedDialogue = key; simulatedLine = 0; }
+                        string speaker = node.parameters.narration ? "旁白" : ReferenceLabel(node.parameters.Speaker);
+                        int shown = Mathf.Clamp(simulatedLine, 0, Math.Max(0, lines.Count - 1));
+                        simulationPane.Add(Text(speaker + $"（{shown + 1}/{Math.Max(1, lines.Count)}）", "muted"));
+                        simulationPane.Add(Text(lines.Count == 0 ? "" : lines[shown]?.text ?? "", "prompt-preview wrap"));
+                        if (shown < lines.Count - 1)
+                            simulationPane.Add(Button("下一句", () => { simulatedLine = shown + 1; BuildSimulationPane(); }, "primary"));
+                        else if (node.parameters.choices == null || node.parameters.choices.Count == 0)
+                            simulationPane.Add(Button("对话结束", () => Resolve("next"), "primary"));
+                        else
+                            for (int i = 0; i < node.parameters.choices.Count; i++)
+                            {
+                                string port = node.parameters.choices[i].id;
+                                simulationPane.Add(Button((i + 1) + "  " + NodeCatalog.ChoiceLabel(node.parameters, i), () => Resolve(port), i == 0 ? "primary" : null));
+                            }
+                        break;
                     case "choice":
                         simulationPane.Add(Text(node.parameters.note, "prompt-preview wrap"));
                         simulationPane.Add(Button(node.parameters.firstChoice, () => Resolve("first"), "primary"));
                         simulationPane.Add(Button(node.parameters.secondChoice, () => Resolve("second")));
                         break;
-                    case "branch" when node.parameters.checkDistance:
+                    case "wait_condition" when node.parameters.conditionKind == "distance" || node.parameters.conditionKind == "label":
+                        simulationPane.Add(Button("满足条件", () => Resolve("next"), "primary")); break;
+                    case "branch" when node.parameters.conditionKind == "distance" || node.parameters.conditionKind == "label":
                         simulationPane.Add(Button("条件满足", () => Resolve("yes"), "primary"));
                         simulationPane.Add(Button("条件不满足", () => Resolve("no")));
                         break;
                     case "delay": simulationPane.Add(Button("跳过等待", () => Resolve("next"))); break;
                     case "run_action":
                         var results = Box("row"); simulationPane.Add(results);
-                        results.Add(Button("玩法成功", () => Resolve("success"), "primary")); results.Add(Button("玩法失败", () => Resolve("failure"), "danger")); break;
+                        foreach (string port in NodeCatalog.For(node).ports)
+                            results.Add(Button("玩法" + NodeCatalog.PortLabel(port), () => Resolve(port)));
+                        break;
                 }
             }
             foreach (string effect in simulationActions.Effects.TakeLast(5)) simulationPane.Add(Text("↳ " + effect, "effect-line wrap"));

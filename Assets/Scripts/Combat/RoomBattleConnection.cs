@@ -9,6 +9,8 @@ namespace WhiteWhale.Combat
     {
         public OceanRoomBridge bridge;
         public BattleDefinition definition;
+        [Tooltip("运行时要用的事件资产，构建后不再按名字去 Resources 里找。")]
+        public FlowEventAsset[] flowEvents;
         [SerializeField] private bool runMainFlow;
         private FlowEventRunner eventRunner;
         public BattleController Controller { get; private set; }
@@ -30,6 +32,7 @@ namespace WhiteWhale.Combat
                 FlowSceneChanges.Changed += OceanVisualEvents.Notify;
                 FlowSceneChanges.ObjectRemoving += DropRemovedItem;
                 eventRunner = gameObject.AddComponent<FlowEventRunner>();
+                eventRunner.Events = flowEvents;
                 eventRunner.StartFlow(gameObject.scene, ship.gameObject.scene);
             }
         }

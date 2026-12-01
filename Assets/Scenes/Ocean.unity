@@ -404,7 +404,7 @@ GameObject:
   - component: {fileID: 205376285}
   - component: {fileID: 205376286}
   m_Layer: 0
-  m_Name: Ocean Preview Sun
+  m_Name: Sunset light
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -435,7 +435,7 @@ Light:
   m_Enabled: 1
   serializedVersion: 12
   m_Type: 1
-  m_Color: {r: 1, g: 0.76, b: 0.52, a: 1}
+  m_Color: {r: 1, g: 0.7099056, b: 0.4198113, a: 1}
   m_Intensity: 1.85
   m_Range: 10
   m_SpotAngle: 30
@@ -913,12 +913,12 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 520592947}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0.8681543, y: 3.9141881, z: 4.1869187}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
-  m_Father: {fileID: 1163832807}
+  m_Father: {fileID: 713171663}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!23 &520592949
 MeshRenderer:
@@ -1193,6 +1193,97 @@ Transform:
   - {fileID: 1994811106}
   m_Father: {fileID: 1163832807}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &713171662
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 713171663}
+  - component: {fileID: 713171665}
+  - component: {fileID: 713171664}
+  m_Layer: 0
+  m_Name: ShipRecoilVisual
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &713171663
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 713171662}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 520592948}
+  m_Father: {fileID: 1163832807}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!23 &713171664
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 713171662}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 7555002116953459752, guid: 0faf759f87ced4453b340e13583fee9e, type: 3}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &713171665
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 713171662}
+  m_Mesh: {fileID: 1085590838487994393, guid: 0faf759f87ced4453b340e13583fee9e, type: 3}
 --- !u!1 &819585809
 GameObject:
   m_ObjectHideFlags: 0
@@ -1352,18 +1443,21 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e9e04b2f6846b364e8f929d0273a4cbc, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::OceanSurface
-  size: {x: 160, y: 100}
-  cellSize: 1
+  size: {x: 192, y: 116}
+  cellSize: 1.2
   amplitude: 0.65
   wavelength: 18
   speed: 0.35
   directionDegrees: 25
-  waveCount: 10
+  waveCount: 19
   crestSteepness: 0.68
   groupContrast: 0.65
   groupSpacing: 3.1
+  followTargetPosition: 1
   followTarget: {fileID: 1163832807}
   wind: {fileID: 587415831}
+  foamCompute: {fileID: 7200000, guid: b5e235a196df458898ad762649de8f55, type: 3}
+  crestFoamGain: 1.15
 --- !u!23 &828331623
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -1471,23 +1565,6 @@ MonoBehaviour:
   reflectedShip: {fileID: 1163832807}
   captureShader: {fileID: 4800000, guid: 54b1be051e274f5a950c9d6914c6462a, type: 3}
   width: 640
---- !u!114 &921702341
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1163832806}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f643da5fb41449d68aa39096a27dd542, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::OceanContactFoamSource
-  ocean: {fileID: 828331622}
-  footprint: 0
-  halfSize: {x: 0.78, y: 2.4}
-  centerOffset: {x: 0, y: 0, z: -0.48}
-  strength: 1
 --- !u!1 &977565506
 GameObject:
   m_ObjectHideFlags: 0
@@ -1832,8 +1909,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1163832807}
-  - component: {fileID: 1163832813}
-  - component: {fileID: 1163832812}
   - component: {fileID: 1163832811}
   - component: {fileID: 1163832810}
   - component: {fileID: 1163832809}
@@ -1842,7 +1917,8 @@ GameObject:
   - component: {fileID: 1163832815}
   - component: {fileID: 1163832814}
   - component: {fileID: 1163832817}
-  - component: {fileID: 921702341}
+  - component: {fileID: 1163832819}
+  - component: {fileID: 1163832818}
   m_Layer: 0
   m_Name: PlayerShip
   m_TagString: Untagged
@@ -1863,8 +1939,8 @@ Transform:
   m_LocalScale: {x: 0.19999999, y: 0.19999999, z: 0.19999999}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 520592948}
   - {fileID: 622184094}
+  - {fileID: 713171663}
   m_Father: {fileID: 289220297}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &1163832808
@@ -1960,63 +2036,6 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 10.206971, y: 25.299177, z: 36.708527}
   m_Center: {x: -0.0000038146973, y: 12.649589, z: -0.000002861023}
---- !u!23 &1163832812
-MeshRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1163832806}
-  m_Enabled: 1
-  m_CastShadows: 1
-  m_ReceiveShadows: 1
-  m_DynamicOccludee: 1
-  m_StaticShadowCaster: 0
-  m_MotionVectors: 1
-  m_LightProbeUsage: 1
-  m_ReflectionProbeUsage: 1
-  m_RayTracingMode: 2
-  m_RayTraceProcedural: 0
-  m_RayTracingAccelStructBuildFlagsOverride: 0
-  m_RayTracingAccelStructBuildFlags: 1
-  m_SmallMeshCulling: 1
-  m_ForceMeshLod: -1
-  m_MeshLodSelectionBias: 0
-  m_RenderingLayerMask: 1
-  m_RendererPriority: 0
-  m_Materials:
-  - {fileID: 7555002116953459752, guid: 0faf759f87ced4453b340e13583fee9e, type: 3}
-  m_StaticBatchInfo:
-    firstSubMesh: 0
-    subMeshCount: 0
-  m_StaticBatchRoot: {fileID: 0}
-  m_ProbeAnchor: {fileID: 0}
-  m_LightProbeVolumeOverride: {fileID: 0}
-  m_ScaleInLightmap: 1
-  m_ReceiveGI: 1
-  m_PreserveUVs: 0
-  m_IgnoreNormalsForChartDetection: 0
-  m_ImportantGI: 0
-  m_StitchLightmapSeams: 1
-  m_SelectedEditorRenderState: 3
-  m_MinimumChartSize: 4
-  m_AutoUVMaxDistance: 0.5
-  m_AutoUVMaxAngle: 89
-  m_LightmapParameters: {fileID: 0}
-  m_GlobalIlluminationMeshLod: 0
-  m_SortingLayerID: 0
-  m_SortingLayer: 0
-  m_SortingOrder: 0
-  m_MaskInteraction: 0
-  m_AdditionalVertexStreams: {fileID: 0}
---- !u!33 &1163832813
-MeshFilter:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1163832806}
-  m_Mesh: {fileID: 1085590838487994393, guid: 0faf759f87ced4453b340e13583fee9e, type: 3}
 --- !u!114 &1163832814
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2031,7 +2050,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Item
   itemName: "\u73A9\u5BB6\u8239"
   labels: 
-  appearance: {fileID: 1163832812}
+  appearance: {fileID: 713171664}
 --- !u!114 &1163832815
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2075,6 +2094,40 @@ MonoBehaviour:
   - key: player_ship
     label: 
     target: {fileID: 1163832806}
+--- !u!114 &1163832818
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1163832806}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ead66043ed9fc0d49bd95b65bfa6cef6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ShipRecoilAnimation
+--- !u!95 &1163832819
+Animator:
+  serializedVersion: 7
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1163832806}
+  m_Enabled: 1
+  m_Avatar: {fileID: 0}
+  m_Controller: {fileID: 9100000, guid: 2a76906f6f4f7cb45b4104a2694965ec, type: 2}
+  m_CullingMode: 0
+  m_UpdateMode: 0
+  m_ApplyRootMotion: 0
+  m_LinearVelocityBlending: 0
+  m_StabilizeFeet: 0
+  m_AnimatePhysics: 0
+  m_WarningMessage: 
+  m_HasTransformHierarchy: 1
+  m_AllowConstantClipSamplingOptimization: 1
+  m_KeepAnimatorStateOnDisable: 0
+  m_WriteDefaultValuesOnDisable: 0
 --- !u!1 &1377718517
 GameObject:
   m_ObjectHideFlags: 0
@@ -2311,7 +2364,7 @@ GameObject:
   - component: {fileID: 1594415156}
   - component: {fileID: 1594415157}
   m_Layer: 0
-  m_Name: Ocean Preview Camera
+  m_Name: Ocean Camera
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0

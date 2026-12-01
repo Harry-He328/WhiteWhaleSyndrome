@@ -23,15 +23,18 @@ public class PlayerPickup : MonoBehaviour
     private float heldRadius;
     private ItemHighlight highlightedItem;
     private PlayerHelmInput helmInput;
+    private FirstPersonController playerView;
     private IItemTargetSource highlightedSource;
 
     public Rigidbody HeldBody => heldBody;
     public Item HeldItem => heldBody != null ? heldBody.GetComponent<Item>() : null;
     public static event System.Action<PlayerPickup, GameObject> ItemPickedUp;
+    public static event System.Action<PlayerPickup, GameObject, GameObject, Vector3> ItemPlaced;
 
     private void Awake()
     {
         helmInput = GetComponent<PlayerHelmInput>();
+        playerView = GetComponent<FirstPersonController>();
         if (viewCamera == null)
         {
             viewCamera = GetComponentInChildren<Camera>();
@@ -51,6 +54,7 @@ public class PlayerPickup : MonoBehaviour
     private void Update()
     {
         if (!Application.isFocused || Cursor.lockState != CursorLockMode.Locked ||
+            (playerView != null && playerView.IsLeanView) ||
             (helmInput != null && helmInput.IsDragging)) return;
 
         Keyboard keyboard = Keyboard.current;
@@ -278,6 +282,9 @@ public class PlayerPickup : MonoBehaviour
     public void PlaceHeldItem()
     {
         if (heldBody == null) return;
+        var placed = heldBody.gameObject;
+        GameObject receiver = null;
+        Vector3 point = heldBody.position;
         // 按 E 时重新检测；没有目标就沿用原来的就地松手。
         if (TryGetUseTarget(out ItemUseTarget hit))
         {
@@ -287,9 +294,12 @@ public class PlayerPickup : MonoBehaviour
             }
 
             heldBody.position = hit.Point + hit.Normal * heldRadius;
+            receiver = hit.Item != null ? hit.Item.gameObject : hit.Surface != null ? hit.Surface.gameObject : null;
+            point = hit.Point;
         }
 
         Drop();
+        ItemPlaced?.Invoke(this, placed, receiver, point);
     }
 
     private void MoveHeldItem()

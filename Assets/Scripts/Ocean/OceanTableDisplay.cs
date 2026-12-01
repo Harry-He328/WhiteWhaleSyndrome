@@ -13,9 +13,17 @@ public sealed class OceanTableDisplay : MonoBehaviour
     [SerializeField] private Vector2 windowSize = new Vector2(2f, 2f);
     [SerializeField, Min(0.0001f)] private float displayScale = 0.05f;
     [SerializeField] private Vector2 oceanCenter;
+    [Tooltip("开启：海跟着船滚动，船始终在桌子正中。关闭：桌面是一块固定海域，以船的出发位置为中心，船在上面移动。")]
     [SerializeField] private bool followPlayerShip;
+    [Tooltip("把细节水面之外的远海也画到桌上。海域比细节水面大时（通常是关闭滚动、比例较小时）需要开启，否则桌面边缘没有水。")]
+    [SerializeField] private bool drawFarSurface;
     [SerializeField] private bool drawOnTable = true;
+    [Tooltip("海面朝玩家倾斜的角度：远端抬起。0 为水平桌面。绕窗口中心旋转，摆放时自行抬高位置。")]
+    [SerializeField, Range(0f, 30f)] private float tiltDegrees;
+    [Tooltip("桌面上的海（水面、船、物件）所属的渲染层。房间里的灯不包含这一层，就照不到海；给海单独打的主光只开这一层。")]
+    [SerializeField] private RenderingLayerMask tableRenderingLayers = RenderingLayerMask.defaultRenderingLayerMask;
     private Transform trackedShip;
+    private OceanSurface oceanSurface;
     private readonly List<MeshFilter> filters = new List<MeshFilter>();
     private readonly Dictionary<Material, Material> materials = new Dictionary<Material, Material>();
     private readonly List<Material> sourceMaterials = new List<Material>();
@@ -23,9 +31,27 @@ public sealed class OceanTableDisplay : MonoBehaviour
     public int SubmittedMeshes { get; private set; }
     public int CulledMeshes { get; private set; }
     public Transform SourceRoot => sourceRoot;
+    public float WindowArea => windowSize.x * windowSize.y;
+
+    /// <summary>把桌面上的一点限制在海域窗口内，margin 是离窗口边缘至少保留的距离。</summary>
+    public Vector3 ClampToWindow(Vector3 point, float margin = 0f)
+    {
+        Quaternion rotation = WindowRotation;
+        Vector3 local = Quaternion.Inverse(rotation) * (point - transform.position);
+        float halfX = Mathf.Max(0f, windowSize.x * 0.5f - margin);
+        float halfZ = Mathf.Max(0f, windowSize.y * 0.5f - margin);
+        local.x = Mathf.Clamp(local.x, -halfX, halfX);
+        local.z = Mathf.Clamp(local.z, -halfZ, halfZ);
+        return transform.position + rotation * local;
+    }
     private Item highlightedItem;
+    [SerializeField, Tooltip("高亮它时用的材质，做成资产在 Inspector 指定。")]
     private Material highlightMaterial;
     private MaterialPropertyBlock waterProperties;
+
+    /// <summary>窗口朝向：只取水平朝向，再按倾斜角把远端抬起。</summary>
+    private Quaternion WindowRotation =>
+        Quaternion.Euler(0f, transform.eulerAngles.y, 0f) * Quaternion.Euler(-tiltDegrees, 0f, 0f);
 
     public Matrix4x4 DisplayMatrix
     {
@@ -34,7 +60,7 @@ public sealed class OceanTableDisplay : MonoBehaviour
             Vector2 center = oceanCenter;
             if (followPlayerShip && trackedShip != null && sourceRoot != null)
             { Vector3 p = sourceRoot.InverseTransformPoint(trackedShip.position); center = new Vector2(p.x, p.z); }
-            return Matrix4x4.TRS(transform.position, Quaternion.Euler(0f, transform.eulerAngles.y, 0f), Vector3.one)
+            return Matrix4x4.TRS(transform.position, WindowRotation, Vector3.one)
                 * Matrix4x4.Scale(Vector3.one * Mathf.Max(0.0001f, displayScale))
                 * Matrix4x4.Translate(new Vector3(-center.x, 0f, -center.y))
                 * (sourceRoot != null ? sourceRoot.worldToLocalMatrix : Matrix4x4.identity);
@@ -43,7 +69,7 @@ public sealed class OceanTableDisplay : MonoBehaviour
 
     public bool ContainsDisplayPoint(Vector3 point)
     {
-        Vector3 local = Quaternion.Inverse(Quaternion.Euler(0f, transform.eulerAngles.y, 0f)) * (point - transform.position);
+        Vector3 local = Quaternion.Inverse(WindowRotation) * (point - transform.position);
         return Mathf.Abs(local.x) <= windowSize.x * 0.5f && Mathf.Abs(local.z) <= windowSize.y * 0.5f;
     }
 
@@ -59,8 +85,18 @@ public sealed class OceanTableDisplay : MonoBehaviour
     public void Bind(Transform root)
     {
         sourceRoot = root;
+        oceanSurface = root != null ? root.GetComponentInChildren<OceanSurface>(true) : null;
         var ship = root != null ? root.GetComponentInChildren<ShipMovement>() : null;
         trackedShip = ship != null ? ship.transform : null;
+
+        // 不滚动时，固定海域以船的出发位置为中心。
+        if (!followPlayerShip && trackedShip != null && Application.isPlaying)
+        {
+            Vector3 start = root.InverseTransformPoint(trackedShip.position);
+            oceanCenter = new Vector2(start.x, start.z);
+        }
+        if (drawFarSurface && oceanSurface != null && Application.isPlaying)
+            oceanSurface.SetFarSurfaceVisible(true);
         RefreshSources();
     }
 
@@ -133,8 +169,8 @@ public sealed class OceanTableDisplay : MonoBehaviour
         if (Time.realtimeSinceStartup >= nextRefresh) RefreshSources();
         float scale = Mathf.Max(0.0001f, displayScale);
         Vector2 half = new Vector2(Mathf.Max(0.001f, windowSize.x), Mathf.Max(0.001f, windowSize.y)) * 0.5f;
-        // Window stays upright and unscaled; its Transform supplies only center and yaw.
-        Quaternion yaw = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+        // Window stays unscaled; its Transform supplies center and yaw, tiltDegrees supplies the slope.
+        Quaternion yaw = WindowRotation;
         Matrix4x4 table = Matrix4x4.TRS(transform.position, yaw, Vector3.one);
         Matrix4x4 mapping = DisplayMatrix;
         Shader.SetGlobalVector("_OceanRegionCenter", transform.position);
@@ -144,6 +180,7 @@ public sealed class OceanTableDisplay : MonoBehaviour
         foreach (MeshFilter filter in filters)
         {
             if (filter == null || !filter.gameObject.activeInHierarchy || filter.sharedMesh == null) continue;
+            if (!drawFarSurface && oceanSurface != null && oceanSurface.IsFarSurface(filter.transform)) continue;
             var renderer = filter.GetComponent<MeshRenderer>();
             if (renderer == null || !renderer.enabled) continue;
             Matrix4x4 matrix = mapping * filter.transform.localToWorldMatrix;
@@ -167,14 +204,11 @@ public sealed class OceanTableDisplay : MonoBehaviour
                 if (material == null) continue;
                 if (highlightedItem != null && filter.transform.IsChildOf(highlightedItem.transform))
                 {
-                    if (highlightMaterial == null)
-                    {
-                        highlightMaterial = new Material(Shader.Find("WhiteWhale/Clipped Lit"));
-                        highlightMaterial.SetColor("_BaseColor", new Color(1f, 0.8f, 0.15f));
-                    }
+                    // 高亮材质由 Inspector 指定，不再运行时创建。
                     material = highlightMaterial;
                 }
                 var parameters = new RenderParams(material) { layer = gameObject.layer,
+                    renderingLayerMask = tableRenderingLayers.value,
                     shadowCastingMode = ShadowCastingMode.On, receiveShadows = true };
                 if (material.shader.name == "WhiteWhale/Ocean Water")
                 {
@@ -196,8 +230,7 @@ public sealed class OceanTableDisplay : MonoBehaviour
         foreach (Material material in materials.Values)
             if (Application.isPlaying) Destroy(material); else DestroyImmediate(material);
         materials.Clear();
-        if (highlightMaterial != null)
-        { if (Application.isPlaying) Destroy(highlightMaterial); else DestroyImmediate(highlightMaterial); }
+        // 高亮材质是资产，不能在这里销毁。
         highlightedItem = null;
         filters.Clear();
     }

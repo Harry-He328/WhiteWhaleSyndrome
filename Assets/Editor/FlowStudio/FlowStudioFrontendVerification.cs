@@ -14,6 +14,8 @@ public static class FlowStudioFrontendVerification
     private static string previousFile, temporaryFile, a, b, start;
     private static int step, ticks;
     private static readonly List<string> report = new List<string>();
+    [MenuItem("White Whale/Flow Studio/运行工作台交互检查")]
+    private static void VerifyMenu() => Debug.Log(Begin());
     public static string Begin()
     {
         ui = UnityEngine.Object.FindFirstObjectByType<FlowStudioUI>();
@@ -129,6 +131,27 @@ public static class FlowStudioFrontendVerification
                     Press(toggle); break;
                 case 9:
                     Check(ui.Root.Q("simulation-panel").resolvedStyle.display != DisplayStyle.None, "simulation pane can be expanded explicitly");
+                    ui.AddNode("branch", Vector2.zero);
+                    var branch = ui.Document.nodes.Single(n => n.type == "branch");
+                    var condition = ui.Root.Q<ScrollView>("node-inspector").Query<DropdownField>().ToList().Single(f => f.label == "条件");
+                    Check(condition.value == "choose", "new branch starts with a choice of condition");
+                    condition.value = "distance";
+                    Check(branch.parameters.conditionKind == "distance" && string.IsNullOrEmpty(branch.parameters.subject),
+                        "distance condition leaves both participants selectable");
+                    ui.Root.Q<ScrollView>("node-inspector").Query<DropdownField>().ToList().Single(f => f.label == "条件").value = "label";
+                    Check(ui.Root.Q<ScrollView>("node-inspector").Query<DropdownField>().ToList().Any(f => f.label == "标签"),
+                        "changing condition switches the inspector to gameplay tags");
+                    ui.AddNode("sail", Vector2.zero);
+                    var sailing = ui.Root.Q<ScrollView>("node-inspector");
+                    Check(sailing.Query<FloatField>().ToList().Count(f => f.label == "航行多少米") == 1 &&
+                        sailing.Query<Button>().ToList().All(b => b.text != "选择物件") &&
+                        sailing.Query<Toggle>().ToList().All(t => t.label != "仅计算水平距离"), "sailing asks only for the route length");
+                    Check(ui.Root.Q("palette-when_hurt") != null && ui.Root.Q("palette-until_use") != null, "world responses and sequence waits have distinct palette entries");
+                    Check(ui.Root.Q("palette-encounter_appear") != null && ui.Root.Q("palette-piece_command") != null &&
+                        ui.Root.Q("palette-wait_piece") != null && ui.Root.Q("palette-" + NodeCatalog.Dialogue) != null, "encounter nodes and dialogue are in the palette");
+                    ui.AddNode(NodeCatalog.PieceCommand, Vector2.zero);
+                    Check(ui.Root.Q<ScrollView>("node-inspector").Query<Label>().ToList().Any(l => l.text.Contains("放出遭遇")),
+                        "piece nodes explain that an encounter must be released first");
                     Finish(true); break;
             }
         }

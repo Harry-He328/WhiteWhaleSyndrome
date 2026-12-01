@@ -176,9 +176,21 @@ namespace WhiteWhale.FlowStudio
 
         private string ReferenceLabel(string reference)
         {
-            if (reference == NodeParameters.SignalObject) return "玩家拾取的物件";
+            if (NodeParameters.IsContext(reference)) return FlowSignals.Roles.FirstOrDefault(r => r.key == reference).label;
+            if (NodeParameters.IsSpeakerOutput(reference))
+                return VisibleDocument.Find(NodeParameters.SpeakerNodeId(reference))?.type == NodeCatalog.EncounterAppear
+                    ? NodeParameters.SpeakerName(reference) : "遭遇节点已删除";
+            if (NodeParameters.IsActionOutput(reference))
+            {
+                var producer = VisibleDocument.Find(reference.Substring(NodeParameters.ActionOutputPrefix.Length));
+                return (Files.ResolveAsset(producer?.parameters.actionGuid) as FlowAction)?.OutputObjectLabel ?? "玩法输出";
+            }
             if (NodeParameters.IsSpawnOutput(reference))
-                return VisibleDocument.Find(NodeParameters.SpawnNodeId(reference))?.Name ?? "生成节点已删除";
+            {
+                var source = VisibleDocument.Find(NodeParameters.SpawnNodeId(reference));
+                return source == null ? "生成节点已删除" : !string.IsNullOrWhiteSpace(source.parameters.roleName)
+                    ? source.parameters.roleName : AssetLabel(VisibleDocument.PrefabGuid(source)) ?? source.Name;
+            }
             return reference != null && sceneBindings.TryGetValue(reference, out var binding) ? binding.Name : "场景物件不可用";
         }
 
@@ -198,7 +210,7 @@ namespace WhiteWhale.FlowStudio
         private bool AcceptsAction(string key, GameObject prefab, string guid, FlowAction action, bool isTarget)
         {
             if (prefab != null) return isTarget ? action.AcceptsTarget(prefab) : action.AcceptsSubject(prefab);
-            return key == NodeParameters.SignalObject || (sceneBindings.TryGetValue(key, out var entry) &&
+            return NodeParameters.IsContext(key) || (sceneBindings.TryGetValue(key, out var entry) &&
                 entry.Actions.TryGetValue(guid, out var roles) && (isTarget ? roles.target : roles.subject));
         }
 
@@ -208,8 +220,8 @@ namespace WhiteWhale.FlowStudio
         private bool AcceptsPickup(string key, GameObject prefab) => prefab != null ? IsPickable(prefab) :
             key == NodeParameters.SignalObject || (sceneBindings.TryGetValue(key, out var binding) && binding.Pickable);
 
-        private static bool HasPickupBefore(FlowDocument document, StudioNode consumer) =>
-            document.nodes.Any(node => node.type == "wait_signal" && node.parameters.signal == FlowSignals.ItemPickedUp &&
+        private static bool HasSignalBefore(FlowDocument document, StudioNode consumer) =>
+            document.nodes.Any(node => node.type == "wait_signal" &&
                 document.CanReferenceOutput(node.id, consumer.id));
 
         private IEnumerable<StudioNode> PreviousSpawnNodes(StudioNode consumer) =>
@@ -236,12 +248,15 @@ namespace WhiteWhale.FlowStudio
 
         private IEnumerable<(string key, string name, string group, string detail, GameObject prefab)> ReferenceOptions(StudioNode consumer)
         {
+            foreach (var producer in VisibleDocument.nodes.Where(n => n.type == "run_action" && VisibleDocument.CanReferenceOutput(n.id, consumer.id)))
+                if (Files.ResolveAsset(producer.parameters.actionGuid) is FlowAction action && !string.IsNullOrEmpty(action.OutputObjectLabel))
+                    yield return (NodeParameters.ActionOutputPrefix + producer.id, action.OutputObjectLabel, "玩法输出", action.DisplayName, null);
             foreach (var entry in sceneBindings.Values.Distinct())
                 yield return (entry.Key, entry.Name, entry.Scene, "", null);
             foreach (var node in PreviousSpawnNodes(consumer))
             {
                 string key = NodeParameters.SpawnOutput(node.id);
-                yield return (key, node.Name, "已生成物件", NodeReferenceDetail(node), PrefabForReference(VisibleDocument, key));
+                yield return (key, ReferenceLabel(key), "已生成物件", NodeReferenceDetail(node), PrefabForReference(VisibleDocument, key));
             }
         }
 
@@ -254,8 +269,9 @@ namespace WhiteWhale.FlowStudio
             {
                 foreach (var (key, name, group, detail, prefab) in ReferenceOptions(node))
                     if (Accept(key, prefab)) yield return new PickerOption(key, name, group, detail);
-                if (Accept(NodeParameters.SignalObject, null) && HasPickupBefore(VisibleDocument, node))
-                    yield return new PickerOption(NodeParameters.SignalObject, "玩家拾取的物件", "玩家操作");
+                if (VisibleDocument.kind == "event" || HasSignalBefore(VisibleDocument, node))
+                    foreach (var role in FlowSignals.Roles)
+                        if (Accept(role.key, null)) yield return new PickerOption(role.key, role.label, "事件输入");
             }
             string selected = !string.IsNullOrEmpty(value) ? ReferenceLabel(value) : null;
             if (sceneBindings.TryGetValue(value ?? "", out var binding)) selected = binding.Scene + " › " + binding.Name;
@@ -264,6 +280,9 @@ namespace WhiteWhale.FlowStudio
 
         private IEnumerable<PickerOption> Locations(StudioNode consumer, string other, bool sceneOnly)
         {
+            if (VisibleDocument.kind == "event" || HasSignalBefore(VisibleDocument, consumer))
+                foreach (var role in FlowSignals.Roles)
+                    if (!SameObject(role.key, other)) yield return new PickerOption(role.key, role.label, "事件输入");
             foreach (var (key, name, group, detail, prefab) in ReferenceOptions(consumer))
             {
                 if (SameObject(key, other) || sceneOnly && NodeParameters.IsSpawnOutput(key)) continue;
@@ -289,7 +308,7 @@ namespace WhiteWhale.FlowStudio
             var (point, group, owner) = SelectedPlace(VisibleDocument, reference, "");
             string text = null;
             if (!string.IsNullOrEmpty(reference))
-                text = point == null ? "位置不可用" : group + " › " + owner;
+                text = NodeParameters.IsContext(reference) ? ReferenceLabel(reference) : point == null ? "位置不可用" : group + " › " + owner;
             if (point != null && node.type != "wait_region" && !string.IsNullOrWhiteSpace(node.parameters.placeLabel))
                 text = node.parameters.placeLabel + " · " + text;
             PickField(fields, label, text, "选择位置",
@@ -511,10 +530,16 @@ namespace WhiteWhale.FlowStudio
                 yield return "所选物件不可拾取。请选择其他物件，或设为不限物件。";
             foreach (string key in p.ObjectReferences(node.type).Where(key => !string.IsNullOrEmpty(key)).Distinct())
             {
-                if (key == NodeParameters.SignalObject)
+                if (NodeParameters.IsContext(key))
                 {
-                    if (!HasPickupBefore(document, node))
-                        yield return "当前分支没有可引用的拾取物件。请添加拾取条件或选择其他物件。";
+                    if (document.kind != "event" && !HasSignalBefore(document, node))
+                        yield return "当前分支尚未收到信号。";
+                }
+                else if (NodeParameters.IsSpeakerOutput(key))
+                {
+                    var releaser = document.Find(NodeParameters.SpeakerNodeId(key));
+                    if (releaser?.type != NodeCatalog.EncounterAppear || !document.CanReferenceOutput(releaser.id, node.id))
+                        yield return "说话者所在的遭遇在此节点执行前尚未出现。请调整连线或重新连接。";
                 }
                 else if (NodeParameters.IsSpawnOutput(key))
                 {
@@ -522,12 +547,12 @@ namespace WhiteWhale.FlowStudio
                         !document.CanReferenceOutput(NodeParameters.SpawnNodeId(key), node.id))
                         yield return "所选物件在此节点执行前尚未生成。请调整连线或重新选择。";
                 }
-                else if (sceneBindings.Count != 0 && !sceneBindings.ContainsKey(key))
+                else if (!NodeParameters.IsActionOutput(key) && sceneBindings.Count != 0 && !sceneBindings.ContainsKey(key))
                     yield return key == NodeParameters.PlayerShip ? "当前场景未配置玩家船。" : "所选场景物件不可用，请重新选择。";
             }
-            if ((node.type == "branch" && p.checkDistance || node.type == "wait_region") &&
-                p.target != NodeParameters.PlayerShip && SameObject(NodeParameters.PlayerShip, p.target))
-                yield return "请选择玩家船以外的目标。";
+            if (p.UsesSpatialSubject(node.type) && node.type != "wait_travel" &&
+                p.subject != p.target && SameObject(p.subject, p.target))
+                yield return "请选择两个不同的对象。";
             if (node.type == "transfer" && p.item != p.destination && SameObject(p.item, p.destination))
                 yield return "目标位置与物件自身重合，请重新选择。";
 

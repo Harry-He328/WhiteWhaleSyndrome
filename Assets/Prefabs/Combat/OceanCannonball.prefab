@@ -156,7 +156,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CannonProjectile
   tabletopTag: Table
   maxLifetime: 8
-  gravityScale: 20
+  gravityScale: 6
 --- !u!114 &2811976084223754171
 MonoBehaviour:
   m_ObjectHideFlags: 0

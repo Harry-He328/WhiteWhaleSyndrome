@@ -15,6 +15,9 @@ PASS node search filters the visible palette
 PASS empty node-search results are handled
 PASS right-click opens node context menu
 PASS context delete removes node and closes menu
+PASS multiline remarks appear at the bottom of the node inspector
+PASS node names have no editable field
+PASS remarks do not change the fixed node title
 PASS Delete inside a text field does not remove the selected node
 PASS Ctrl+A selects all nodes
 PASS delete-all clears nodes, entry and wires
@@ -23,3 +26,8 @@ PASS right-click on empty canvas opens canvas menu
 PASS Escape closes context menu
 PASS simulation pane starts collapsed to free inspector space
 PASS simulation pane can be expanded explicitly
+PASS new branch starts with a choice of condition
+PASS distance condition leaves both participants selectable
+PASS changing condition switches the inspector to gameplay tags
+PASS sailing asks only for the route length
+PASS world responses and sequence waits have distinct palette entries
