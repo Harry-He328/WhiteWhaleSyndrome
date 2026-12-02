@@ -88,6 +88,7 @@ namespace WhiteWhale.Rendering
             private static readonly int SourceTexelId = Shader.PropertyToID("_FilmSourceTexel");
             private static readonly int LowTexelId = Shader.PropertyToID("_FilmLowTexel");
             private static readonly int FrameId = Shader.PropertyToID("_FilmFrame");
+            private static readonly int GrainFrameId = Shader.PropertyToID("_FilmGrainFrame");
             private static readonly int TintColorId = Shader.PropertyToID("_FilmTintColor");
             private static readonly int TintParamsId = Shader.PropertyToID("_FilmTintParams");
             private static readonly int HalationColorId = Shader.PropertyToID("_FilmHalationColor");
@@ -214,6 +215,7 @@ namespace WhiteWhale.Rendering
                 material.SetVector(SourceTexelId, new Vector4(1f / width, 1f / height, width, height));
                 material.SetVector(LowTexelId, new Vector4(1f / lowWidth, 1f / lowHeight, 0f, 0f));
                 material.SetFloat(FrameId, frame);
+                material.SetFloat(GrainFrameId, s.grainAnimated.value ? frame : 0f);
                 material.SetColor(TintColorId, s.tintColor.value);
                 material.SetVector(TintParamsId, new Vector4(s.tintStrength.value, s.highlightProtect.value, 0f, 0f));
                 material.SetColor(HalationColorId, s.halationColor.value);

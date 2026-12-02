@@ -188,6 +188,9 @@ MonoBehaviour:
   grainSize:
     m_OverrideState: 1
     m_Value: 1.6
+  grainAnimated:
+    m_OverrideState: 1
+    m_Value: 0
   flicker:
     m_OverrideState: 1
     m_Value: 0.03
@@ -196,10 +199,10 @@ MonoBehaviour:
     m_Value: 0.7
   scratches:
     m_OverrideState: 1
-    m_Value: 0.25
+    m_Value: 0
   dust:
     m_OverrideState: 1
-    m_Value: 0.25
+    m_Value: 0
   frameVignette:
     m_OverrideState: 1
     m_Value: 0.7

@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Serialization;
 
-/// <summary>WASD 移动，鼠标控制视角，空格低跳。</summary>
+/// <summary>WASD 移动，鼠标控制视角，空格低跳；站在观察点区域内按对应键切到固定视角。</summary>
 [DisallowMultipleComponent]
 [RequireComponent(typeof(CharacterController))]
 public class FirstPersonController : MonoBehaviour
@@ -14,33 +14,43 @@ public class FirstPersonController : MonoBehaviour
     [SerializeField, Min(0f)] private float mouseSensitivity = 0.1f;
     [SerializeField, Min(0f)] private float jumpHeight = 0.35f;
 
-    [Header("桌前视角")]
-    [SerializeField] private Transform tabletopStation;
+    [Header("视角")]
     [SerializeField] private CinemachineCamera roomViewCamera;
-    [SerializeField] private CinemachineCamera tabletopViewCamera;
-    [SerializeField] private Renderer tabletopPlayerBody;
-    [SerializeField, Min(0.1f)] private float tabletopEnterRange = 1.4f;
-    [SerializeField, Min(0f)] private float tabletopDragLookSensitivity = 0.02f;
+    [Tooltip("进入观察点时隐藏的身体。")]
+    [SerializeField, FormerlySerializedAs("tabletopPlayerBody")] private Renderer playerBody;
+    [Tooltip("观察点里拖动装置时的环视灵敏度（度/像素），环视范围由观察相机上的 PanTilt 决定。")]
+    [SerializeField, Min(0f), FormerlySerializedAs("tabletopDragLookSensitivity")] private float dragLookSensitivity = 0.02f;
+
+    [Header("桌前视角")]
+    [Tooltip("桌前视角的观察点。舵轮和火炮在这个观察点里操作。")]
+    [SerializeField] private FocusPoint tabletopFocus;
     [Tooltip("桌前视角中 A/D 用于转舵，不再离开桌前视角。由 TabletopLeanControls 负责转舵。")]
     [SerializeField] private bool tabletopKeyboardSteering;
-    [Tooltip("F1 俯身视角需要的桌面海洋。")]
+
+    [Header("俯身视角")]
     [SerializeField, FormerlySerializedAs("oceanObservation")] private OceanRoomBridge oceanBridge;
+    [SerializeField] private CinemachineCamera leanCamera;
+    [Tooltip("俯身视角的进出键。与某个观察点同键时，站在该观察点区域内或正在观察时按键归观察点。")]
+    [SerializeField] private Key leanKey = Key.F;
+
     private CharacterController controller;
     private PlayerHelmInput helmInput;
     private PlayerPickup pickup;
     private DragCursorView dragCursor;
-    private TabletopView tabletop;
     private TabletopLeanFollowView leanView;
+    private FocusPointView focusView;
     private Transform roomView;
     private float pitch;
     private float verticalSpeed;
-    private bool crosshairWasActive;
 
-    public bool IsTabletopView => tabletop != null && tabletop.IsActive;
+    public bool IsTabletopView => tabletopFocus != null && focusView != null && focusView.Current == tabletopFocus;
     /// <summary>俯身跟随期间不走动、不拿放物件、不拖装置。</summary>
     public bool IsLeanView => leanView != null && leanView.IsActive;
+    /// <summary>任一观察点视角期间不走动、不转头，光标解锁。</summary>
+    public bool IsFocusView => focusView != null && focusView.IsActive;
     public bool TabletopKeyboardSteering => tabletopKeyboardSteering;
-    public Vector3 InteractionOrigin => tabletop != null ? tabletop.InteractionOrigin : transform.position;
+    /// <summary>玩家眼睛的位置，装置可触达范围从这里算，不受观察相机机位影响。</summary>
+    public Vector3 InteractionOrigin => roomView.position;
 
     private void Awake()
     {
@@ -59,13 +69,12 @@ public class FirstPersonController : MonoBehaviour
         CinemachineBrain cameraBrain = viewCamera.GetComponent<CinemachineBrain>();
         roomView = roomViewCamera != null && cameraBrain != null ? roomViewCamera.transform : viewCamera.transform;
         pitch = Mathf.DeltaAngle(0f, roomView.localEulerAngles.x);
-        tabletop = new TabletopView(tabletopStation, roomView, roomViewCamera, tabletopViewCamera,
-            cameraBrain, tabletopPlayerBody, tabletopEnterRange, tabletopDragLookSensitivity,
-            tabletopKeyboardSteering);
         dragCursor = new DragCursorView(interactionCrosshair);
-        if (oceanBridge != null && cameraBrain != null && roomViewCamera != null && tabletopViewCamera != null)
-            leanView = new TabletopLeanFollowView(oceanBridge, cameraBrain,
-                roomViewCamera, tabletopViewCamera, interactionCrosshair);    }
+        if (cameraBrain != null)
+            focusView = new FocusPointView(cameraBrain, playerBody, interactionCrosshair, tabletopKeyboardSteering);
+        if (oceanBridge != null && leanCamera != null)
+            leanView = new TabletopLeanFollowView(oceanBridge, leanCamera, interactionCrosshair);
+    }
 
     private void OnEnable()
     {
@@ -80,39 +89,33 @@ public class FirstPersonController : MonoBehaviour
         bool draggingControl = helmInput != null && helmInput.IsDragging;
         bool dragJustEnded = dragCursor.IsHeld && !draggingControl;
         Vector2 pointer = helmInput != null ? helmInput.DragPointerPosition : Vector2.zero;
+        bool handsFree = !draggingControl && !dragCursor.IsHeld && (pickup == null || pickup.HeldBody == null);
 
-        leanView?.Tick(keyboard, mouse, !draggingControl && !dragCursor.IsHeld && (pickup == null || pickup.HeldBody == null));
-        if (IsLeanView)
+        // 俯身视角叠在其他视角之上，退出后回到原来的视角。
+        // 同一个键也是某个观察点的进入键时，观察点优先。
+        bool focusTakesKey = keyboard != null && (IsFocusView
+            ? focusView.Current.EnterKey == leanKey
+            : FocusPoint.FindEnterable(keyboard, transform.position, roomView.forward) != null);
+        bool leanUsedKey = leanView != null && leanView.Tick(keyboard, mouse, leanKey, handsFree && !focusTakesKey);
+        if (IsLeanView || leanUsedKey)
         {
             MovePlayer(null);
             return;
         }
 
-        bool leftTabletopView = false;
-        if (IsTabletopView)
+        bool leftFocusView = focusView != null && focusView.Tick(keyboard, transform.position, roomView.forward,
+            handsFree && controller.isGrounded && Cursor.lockState == CursorLockMode.Locked);
+        if (leftFocusView && dragCursor.IsHeld) dragCursor.Restore();
+        if (IsFocusView)
         {
-            if (!acceptInput || tabletop.IsLeaving(keyboard))
-            {
-                if (dragCursor.IsHeld) dragCursor.Restore();
-                ExitTabletopView(acceptInput);
-                leftTabletopView = true;
-            }
-            else
-            {
-                dragCursor.Tick(draggingControl, pointer, acceptInput, true, mouse);
-                if (draggingControl) tabletop.UpdateLook(helmInput.DragLookDelta);
-                MovePlayer(null);
-                return;
-            }
-        }
-        else if (acceptInput && Cursor.lockState == CursorLockMode.Locked &&
-                 keyboard != null && keyboard.tabKey.wasPressedThisFrame && CanEnterTabletopView())
-        {
-            EnterTabletopView();
+            dragCursor.Tick(draggingControl, pointer, acceptInput, true, mouse);
+            if (draggingControl) focusView.Current.Look(helmInput.DragLookDelta * dragLookSensitivity);
+            MovePlayer(null);
             return;
         }
 
-        if (acceptInput && !leftTabletopView && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+        // 刚退出观察点的这一帧，Esc 不再用来解锁光标，鼠标回中也不算转头。
+        if (acceptInput && !leftFocusView && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
         {
             CursorMode.Lock(false);
             acceptInput = false;
@@ -131,7 +134,7 @@ public class FirstPersonController : MonoBehaviour
         }
 
         // 松手重锁光标时不把回中算作转动视角。
-        if (acceptInput && mouse != null && !dragJustEnded && !leftTabletopView)
+        if (acceptInput && mouse != null && !dragJustEnded && !leftFocusView)
         {
             Vector2 look = (draggingControl ? helmInput.DragLookDelta : mouse.delta.ReadValue()) * mouseSensitivity;
             transform.Rotate(0f, look.x, 0f);
@@ -142,43 +145,7 @@ public class FirstPersonController : MonoBehaviour
         MovePlayer(acceptInput && !draggingControl ? keyboard : null);
     }
 
-    public bool IsLeavingTabletopView(Keyboard keyboard) => tabletop != null && tabletop.IsLeaving(keyboard);
-
-    private bool CanEnterTabletopView()
-    {
-        return controller.isGrounded && !dragCursor.IsHeld &&
-            (helmInput == null || !helmInput.IsDragging) &&
-            (pickup == null || pickup.HeldBody == null) &&
-            tabletop.CanEnter(transform.position);
-    }
-
-    private void EnterTabletopView()
-    {
-        tabletop.Enter();
-        CursorMode.Lock(false);
-        if (interactionCrosshair != null)
-        {
-            crosshairWasActive = interactionCrosshair.activeSelf;
-            interactionCrosshair.SetActive(false);
-        }
-    }
-
-    private void ExitTabletopView(bool lockCursor)
-    {
-        tabletop.Exit();
-        RestoreCrosshair();
-        CursorMode.Lock(lockCursor);
-    }
-
-    private void LateUpdate()
-    {
-        tabletop.LateTick();
-    }
-
-    private void RestoreCrosshair()
-    {
-        if (interactionCrosshair != null) interactionCrosshair.SetActive(crosshairWasActive);
-    }
+    public bool IsLeavingTabletopView(Keyboard keyboard) => IsTabletopView && focusView.IsLeaving(keyboard);
 
     private void MovePlayer(Keyboard keyboard)
     {
@@ -226,12 +193,9 @@ public class FirstPersonController : MonoBehaviour
     {
         leanView?.Exit();
         if (dragCursor != null && dragCursor.IsHeld) dragCursor.Restore();
-        if (IsTabletopView) ExitTabletopView(false);
-        if (tabletop != null && tabletop.HasHiddenBody) tabletop.RestoreBody();
+        focusView?.Exit(false);
+        focusView?.RestoreBody();
         verticalSpeed = 0f;
         CursorMode.Lock(false);
     }
-
-    private void OnDestroy() => leanView?.Dispose();
 }
-

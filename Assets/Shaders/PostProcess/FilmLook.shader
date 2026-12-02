@@ -17,6 +17,7 @@ Shader "Hidden/WhiteWhale/FilmLook"
         float  _FilmIntensity;
         float4 _FilmSourceTexel;     // xy = 1/全分辨率, zw = 全分辨率
         float  _FilmFrame;           // 按胶片帧率取整后的帧序号
+        float  _FilmGrainFrame;      // 颗粒用的帧序号；颗粒不跳动时固定为 0
         float4 _FilmTintColor;
         float4 _FilmTintParams;      // x 染色程度, y 亮部保护
         float4 _FilmHalationColor;
@@ -180,8 +181,8 @@ Shader "Hidden/WhiteWhale/FilmLook"
                 // 颗粒：按亮度比例起伏（乘法），暗部不会被噪点淹没；亮部再减弱，保住海上的细节
                 lum = saturate(FilmLuma(color));
                 float2 grainCell = floor(uv * _FilmSourceTexel.zw / max(_FilmGrainParams.y, 0.5));
-                float grain = FilmHash(grainCell + frame * float2(17.3, 31.7)) - 0.5;
-                grain += FilmHash(grainCell * 1.7 + frame * float2(5.1, 13.9)) - 0.5;
+                float grain = FilmHash(grainCell + _FilmGrainFrame * float2(17.3, 31.7)) - 0.5;
+                grain += FilmHash(grainCell * 1.7 + _FilmGrainFrame * float2(5.1, 13.9)) - 0.5;
                 float grainMask = 1.0 - 0.7 * smoothstep(0.55, 1.0, lum);
                 color *= 1.0 + grain * _FilmGrainParams.x * grainMask;
 

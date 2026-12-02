@@ -54,6 +54,9 @@ namespace WhiteWhale.Rendering
         [Tooltip("颗粒大小，单位为屏幕像素。")]
         public ClampedFloatParameter grainSize = new ClampedFloatParameter(1.5f, 0.5f, 4f);
 
+        [Tooltip("颗粒是否随胶片帧跳动。关闭后颗粒固定在屏幕上不动。")]
+        public BoolParameter grainAnimated = new BoolParameter(true);
+
         [Tooltip("整幅画面亮度的轻微闪烁。")]
         public ClampedFloatParameter flicker = new ClampedFloatParameter(0.025f, 0f, 0.2f);
 

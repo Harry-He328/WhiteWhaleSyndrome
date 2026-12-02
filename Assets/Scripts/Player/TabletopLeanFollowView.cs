@@ -3,12 +3,15 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// 俯身视角（F1 进入和退出）：人俯在桌面上方看桌上的海。
+/// 俯身视角（默认 F 进入和退出，按键在 FirstPersonController 上配置）：人俯在桌面上方看桌上的海。
 /// 视线默认落在船上并跟着船走；移动鼠标让视线离开船、看向桌上别处，范围不超出桌上的海域；
 /// 滚轮缩放：拉远时头抬高、视野变宽，能看到整张桌子；推近时头放低、视野变窄，像眯眼细看，不会把脸贴到桌面。
+/// 相机和过渡在场景与 Cinemachine 设置里配置，这里只负责每帧摆放机位。
 /// </summary>
 internal sealed class TabletopLeanFollowView
 {
+    // 高于观察点，从桌前视角也能叠上来，退出后回到原视角。
+    private const int ActivePriority = 2000;
     private const float Pitch = 62f;
     private const float NearDistance = 1.2f;
     private const float FarDistance = 6f;
@@ -21,17 +24,12 @@ internal sealed class TabletopLeanFollowView
     private const float ZoomSharpness = 10f;
     private const float FollowSharpness = 6f;
     private const float PanSensitivity = 1f;
-    private const float BlendSeconds = 0.35f;
 
     private readonly OceanRoomBridge bridge;
-    private readonly CinemachineBrain brain;
-    private readonly CinemachineCamera roomCamera;
-    private readonly CinemachineCamera tabletopCamera;
+    private readonly CinemachineCamera lean;
     private readonly GameObject crosshair;
+    private readonly int idlePriority;
 
-    private CinemachineCamera lean;
-    private CinemachineBlendDefinition originalBlend;
-    private bool blendOverridden;
     private bool crosshairWasVisible;
     private bool cursorWasLocked;
     private float zoomTarget = DefaultZoom;
@@ -41,36 +39,37 @@ internal sealed class TabletopLeanFollowView
 
     public bool IsActive { get; private set; }
 
-    public TabletopLeanFollowView(OceanRoomBridge bridge, CinemachineBrain brain,
-        CinemachineCamera roomCamera, CinemachineCamera tabletopCamera, GameObject crosshair)
+    public TabletopLeanFollowView(OceanRoomBridge bridge, CinemachineCamera lean, GameObject crosshair)
     {
         this.bridge = bridge;
-        this.brain = brain;
-        this.roomCamera = roomCamera;
-        this.tabletopCamera = tabletopCamera;
+        this.lean = lean;
         this.crosshair = crosshair;
+        idlePriority = lean.Priority.Value;
     }
 
-    public void Tick(Keyboard keyboard, Mouse mouse, bool canEnter)
+    /// <summary>按键进出并每帧摆放机位。返回本帧是否用掉了按键（进入或退出），调用方不再处理同一次按键。</summary>
+    public bool Tick(Keyboard keyboard, Mouse mouse, Key key, bool canEnter)
     {
-        if (keyboard != null && Application.isFocused && keyboard.f1Key.wasPressedThisFrame)
+        bool usedKey = false;
+        if (keyboard != null && Application.isFocused && keyboard[key].wasPressedThisFrame)
         {
-            if (IsActive) Exit();
-            else if (canEnter && TryGetShipOnTable(out Vector3 start)) Enter(start);
+            if (IsActive)
+            {
+                Exit();
+                usedKey = true;
+            }
+            else if (canEnter && TryGetShipOnTable(out Vector3 start))
+            {
+                Enter(start);
+                usedKey = true;
+            }
         }
 
-        // 退出的过渡结束后才恢复原来的混合设置，保证退出也用同样的过渡。
-        if (!IsActive && blendOverridden && (lean == null || !brain.IsLiveChild(lean)))
-        {
-            brain.DefaultBlend = originalBlend;
-            blendOverridden = false;
-        }
-
-        if (!IsActive) return;
+        if (!IsActive) return usedKey;
         if (!TryGetShipOnTable(out Vector3 ship))
         {
             Exit();
-            return;
+            return usedKey;
         }
 
         if (mouse != null && Application.isFocused)
@@ -91,6 +90,7 @@ internal sealed class TabletopLeanFollowView
         target = Vector3.Lerp(target, display.transform.position, overview);
         focus = Vector3.Lerp(focus, target, 1f - Mathf.Exp(-FollowSharpness * Time.deltaTime));
         Place();
+        return usedKey;
     }
 
     /// <summary>鼠标移动多少像素，视线就在桌面上移动同样多的画面距离，远近缩放下手感一致。</summary>
@@ -117,25 +117,11 @@ internal sealed class TabletopLeanFollowView
 
     private void Enter(Vector3 start)
     {
-        if (lean == null)
-        {
-            var cameraObject = new GameObject("Tabletop Lean Follow View") { hideFlags = HideFlags.DontSave };
-            lean = cameraObject.AddComponent<CinemachineCamera>();
-            lean.OutputChannel = roomCamera.OutputChannel;
-        }
-
-        if (!blendOverridden)
-        {
-            originalBlend = brain.DefaultBlend;
-            blendOverridden = true;
-        }
-        brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.EaseInOut, BlendSeconds);
-
         panOffset = Vector3.zero;
         zoom = zoomTarget;
         focus = start;
         Place();
-        lean.Priority = Mathf.Max(roomCamera.Priority.Value, tabletopCamera.Priority.Value) + 1;
+        lean.Priority = ActivePriority;
         IsActive = true;
 
         // 锁住光标，鼠标移动只用来移动视野。
@@ -152,7 +138,7 @@ internal sealed class TabletopLeanFollowView
     {
         if (!IsActive) return;
         IsActive = false;
-        if (lean != null) lean.Priority = int.MinValue;
+        lean.Priority = idlePriority;
         if (crosshair != null) crosshair.SetActive(crosshairWasVisible);
         CursorMode.Lock(cursorWasLocked);
     }
@@ -172,15 +158,6 @@ internal sealed class TabletopLeanFollowView
 
         LensSettings lens = lean.Lens;
         lens.FieldOfView = Mathf.Lerp(NearFieldOfView, FarFieldOfView, zoom);
-        lens.NearClipPlane = 0.05f;
         lean.Lens = lens;
-    }
-
-    public void Dispose()
-    {
-        Exit();
-        if (blendOverridden && brain != null) brain.DefaultBlend = originalBlend;
-        blendOverridden = false;
-        if (lean != null) Object.Destroy(lean.gameObject);
     }
 }
